@@ -38,6 +38,9 @@ class GraphData:
     nodes: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # label -> property maps
     rels: list[RelBatch] = field(default_factory=list)
     notes: dict[str, Any] = field(default_factory=dict)  # loader statistics and caveats, reported, not loaded
+    # Properties a label may carry later (e.g. overlay stubs) though no row has them yet. Schema-first engines
+    # (Kuzu) need them declared up front; schemaless ones (Relate) ignore this.
+    declared: dict[str, dict[str, type]] = field(default_factory=dict)
 
     def add_nodes(self, label: str, key: str, rows: list[dict[str, Any]]) -> None:
         if self.keys.setdefault(label, key) != key:
@@ -52,8 +55,59 @@ class GraphData:
         self.rels.append(b)
         return b
 
+    def declare(self, label: str, **props: type) -> None:
+        self.declared.setdefault(label, {}).update(props)
+
     def counts(self) -> dict[str, Any]:
         return {
             "nodes": {label: len(rows) for label, rows in self.nodes.items()},
             "relationships": {f"{b.src_label}-{b.type}->{b.dst_label}": len(b.rows) for b in self.rels},
         }
+
+
+def edge_index(g: GraphData, follow: set[str]) -> dict[tuple[str, Any], list[tuple[RelBatch, dict]]]:
+    """Outgoing-edge index for `subgraph`. A long-lived service builds it once and reuses it for every task."""
+    out_edges: dict[tuple[str, Any], list[tuple[RelBatch, dict]]] = {}
+    for b in g.rels:
+        if b.type in follow:
+            for r in b.rows:
+                out_edges.setdefault((b.src_label, r["src"]), []).append((b, r))
+    return out_edges
+
+
+def subgraph(g: GraphData, seeds: dict[str, set], follow: set[str], depth: int, index=None) -> GraphData:
+    """Cut a task graph out of a larger one.
+
+    Keeps the seed nodes, then follows *outgoing* relationships whose type is in `follow`, up to `depth` steps, and
+    keeps every node reached and every followed relationship. Declared properties carry over. Pass a prebuilt
+    `edge_index(g, follow)` to keep its cost out of the per-task time.
+    """
+    out_edges = index if index is not None else edge_index(g, follow)
+    keep: dict[str, set] = {label: set(keys) for label, keys in seeds.items()}
+    kept_rels: dict[int, list[dict]] = {}
+    frontier = [(label, k) for label, keys in seeds.items() for k in keys]
+    for _ in range(depth):
+        nxt = []
+        for node in frontier:
+            for b, r in out_edges.get(node, ()):
+                kept_rels.setdefault(id(b), []).append(r)
+                if r["dst"] not in keep.setdefault(b.dst_label, set()):
+                    keep[b.dst_label].add(r["dst"])
+                    nxt.append((b.dst_label, r["dst"]))
+        frontier = nxt
+    sub = GraphData(declared={k: dict(v) for k, v in g.declared.items()})
+    for label, rows in g.nodes.items():
+        key, wanted = g.keys[label], keep.get(label, set())
+        sub.add_nodes(label, key, [r for r in rows if r.get(key) in wanted])
+    for b in g.rels:
+        rows = kept_rels.get(id(b))
+        if rows:
+            nb = sub.rel_batch(b.type, b.src_label, b.dst_label)
+            seen = set()
+            for r in rows:  # a relationship reached from two seeds is kept once
+                if id(r) not in seen:
+                    seen.add(id(r))
+                    nb.rows.append(r)
+    sub.notes = {"subgraph_of": g.notes.get("source"), "seeds": {k: len(v) for k, v in seeds.items()},
+                 "follow": sorted(follow), "depth": depth}
+    return sub

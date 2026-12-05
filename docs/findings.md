@@ -2,6 +2,135 @@
 
 Newest first. Each entry gives the date, what was found, the evidence, and whether it's **verified** or **unverified**.
 
+## 2026-12-05 · Docker cross-check + metrics audit, all re-run on AC power (supersedes the numbers in the entries below)
+Full audit in [02-metrics-audit.md](02-metrics-audit.md): 14 flaws found and fixed or documented, the checks that came out clean, and the Docker cross-check. The ones that changed numbers:
+- **The first runs were on battery** (15–23% charge), which made times ~1.5–2× slower. Engine ratios held because the runs were interleaved. Every result now records its power source and warns when it isn't AC. **Verified** (`pmset -g log`).
+- **On Linux, `ru_maxrss` inherits the parent's peak** across spawn, so in-process peaks inside Docker were floored at the orchestrator's RSS. Fixed (`VmHWM`). macOS numbers were unaffected. **Verified.**
+- **Relate's file size tracks allocated capacity, not content.** The same 142,619 conjunctions add 3.7 MB to a master copy but 47 MB to a subgraph store. **Verified.**
+- Opencost charged the subgraph strategy for indexing the whole catalogue on every task. Kuzu's lazy open hid load cost, so time to first answer is now reported. The result hash treated 2e-08 as 0. q11 had ties in its sort order.
+
+**Kernel cross-check (Docker, cgroup v2).**
+- CPU per phase matches the in-process figures to ±0.02 cores.
+- Memory matches to within ~3–10% for Relate. Kuzu's in-process RSS reads 35–130 MB above the kernel's anon figure, consistent with file-backed pages counted in RSS.
+- No OOM kill at 4 GB or at 1 GB. At 1 GB, both containers touched the limit, mostly through the harness's own parsed data plus page cache.
+- **Relate's open is multithreaded:** 481 ms with 4 CPUs vs 728 ms with 1 (+51%). Its queries and Kuzu's don't change between 1 and 4 CPUs. **Verified.**
+
+Native compare on AC, 3 interleaved repeats, warm medians in ms (spreads mostly ≤5%; no unstable hashes; no phase mismatches):
+
+| Query | Relate | Kuzu | kuzu:1 |
+|---|---|---|---|
+| q01 counts by type | 18.2 | **2.05** | 1.89 |
+| q02 object card (lookup by id) | **0.058** | 8.94 | 8.23 |
+| q03 | 5.44 | **3.58** | 3.30 |
+| q04 | 20.6 | **9.47** | 9.13 |
+| q05 launch siblings | **0.43** | 2.74 | 2.50 |
+| q06 | 251.0 | **77.8** | 76.8 |
+| q07 (reference) | 26.8 | 18.5 wrong | 17.9 wrong |
+| q07@kuzu (rewrite) | – | 19.2 | 18.8 |
+| q08 | 244.7 | **31.4** | 30.7 |
+| q09 | 76.3 | **11.3** | 12.9 |
+| q10 two-step exposure | **0.11** | 1.19 | 0.86 |
+| q11 series triage | 243.8 | **127.3** | 124.0 |
+
+| Metric (native, AC) | Relate | Kuzu | kuzu:1 |
+|---|---|---|---|
+| master build s (1 sample) | 4.41 | 0.63 | |
+| master file MB (disk, incl. slack) | 66.1 | 23.2 | |
+| overlay load s (143k-row week) | 3.62 | 0.46 | 0.51 |
+| first open, fresh process ms | 411 | 17 | 17 |
+| **time to first answer ms** | 435 | 27 | 26 |
+| one session: open + all 11 ms | 1,394 | 355 | 352 |
+| one session: MB after open | 372 | 96 | 96 |
+| **one session: engine peak MB** | 483 | 205 | 192 |
+| one session: cores | 1.54 | 1.11 | 1.03 |
+
+What this shows:
+- Relate wins only on indexed point lookups (q02, q05, q10: 6–150× faster).
+- Kuzu is 1.5–8× faster on everything that scans or aggregates, reaches its first answer ~16× sooner, and uses less than half the memory.
+
+Open cost on AC, totals in ms (subgraph totals include the per-task extraction):
+
+| Engine · series | Full copy | Subgraph | Engine peak MB, full / subgraph |
+|---|---|---|---|
+| Relate · ONEWEB (656 members, 2.3k conj.) | 411 | **148** | 253 / **48** |
+| Relate · STARLINK (12.4k members, 143k conj.) | **3,269** | 3,771 | 391 / 253 |
+| Kuzu · ONEWEB | **170** | 357 | 282 / 413 |
+| Kuzu · STARLINK | **551** | 873 | 329 / 453 |
+
+The conclusion holds. For a small task, a Relate subgraph is 2.8× faster than opening the full copy and uses 5× less memory. Relate's overlay load dominates big tasks. Kuzu should open the big store. Answers are the same in every cell.
+
+Evidence:
+- `results/compare-relate+kuzu+kuzu-1-20261205T033144+0000.json`
+- `results/opencost-{relate,kuzu}-20261205T0333*.json`
+- `results/docker/cpus4-mem4g/summary.txt`, `results/docker/cpus1-mem1g/summary.txt`
+- Battery-era runs: `results/archive/on-battery/`
+
+Status: verified.
+
+## 2026-12-05 · corrections from a second review (Gemini) of the engine comparison
+The review checked the comparison for errors. Its main question was whether Kuzu's speed came from returning wrong results. It doesn't: 10 of 11 reference queries have identical result hashes, and the counts match the raw CSV. Four distortions it reported, each re-checked here:
+- **Relate keeps memory after `close()`.** Opening and closing the 66 MB master six times in one process: RSS after close stayed at 210–277 MB and crept up each cycle. The bench's per-query cold-open phase (11 open/close cycles) therefore overstated Relate's footprint (699 MB). The one-session phase gives the steady state: **375 MB after open, 481 MB peak**, vs Kuzu's 119 / 192–207. The compare table now leads with the session rows, and the entry above uses them. Design consequence: a long-lived on-board process that runs many Relate tasks holds on to that memory, so run each task in its own process if memory must come back. **Verified.**
+- **Kuzu skips its primary-key index for parameters.** `MATCH (o:Object {norad_id: 25544})` uses `PRIMARY_KEY_SCAN` (0.18 ms). The same lookup with `$id` scans all 71k nodes (3.3 ms, 19× slower). `WHERE o.norad_id = $id` is no better. q02 falls from 16.6 to 11.2 ms with a literal, still 150× slower than Relate's 0.07 ms. The pack keeps parameters because applications and LLM tools send parameters, but Kuzu's lookup numbers include this planner gap. **Verified.**
+- **The open-cost experiment ran q07 twice on Kuzu** (reference + rewrite) and once on Relate. Fixed: the rewrite now replaces the reference there (`opencost.task_specs`, tested), and cross-engine answers are checked too. Totals moved by under 6%. **Verified.**
+- **The build and overlay speeds compare different load paths:** Kuzu bulk-loads with `COPY` from Arrow, while Relate inserts through Cypher `UNWIND … CREATE`, because its `LOAD CSV` refuses local files. That's Relate's best available path today, but the 6× and 9× load gaps measure the load paths as much as the storage engines. Kuzu's bulk load also costs memory: 419–448 MB peak even for the 12 MB OneWeb task store. **Verified** (the setup is as described).
+- The review also reported, from `PROFILE`, that Kuzu plans q02's `OPTIONAL MATCH`es as hash joins that scan all 71,518 `OWNED_BY` relationships to find one owner. That fits the numbers, but I haven't re-run the profile: **unverified.**
+
+## 2026-12-05 · E1 · open cost: full task copy vs extracted task subgraph
+- Task: triage one series' close approaches for the week (q07 + q11). Both strategies get the same conjunction overlay (only the conjunctions touching the series), so they differ only in the base graph. Each strategy runs in its own process. Every engine runs one correct query per task question (Kuzu runs its q07 rewrite *instead of* the reference). Both strategies give **identical result hashes**, on both engines and across engines, so the subgraph cut (members + partners → parent, owner, launch, site) is complete.
+- Total task time in ms. Subgraph totals include the service-side extraction (about 250–300 ms, mostly indexing the whole catalogue's edges, which a long-lived service would do once):
+
+  | Engine · series | Full copy | Subgraph | Engine peak MB, full / subgraph | Store MB, full / subgraph |
+  |---|---|---|---|---|
+  | Relate · ONEWEB (656 members, 2.3k conj.) | 696 | **512** | 253 / **47** | 66 / 2.3 |
+  | Relate · STARLINK (12.4k members, 143k conj.) | **6,069** | 7,230 | 403 / 252 | 70 / 72 |
+  | Kuzu · ONEWEB | **284** | 791 | 276 / 419 | 24 / 12 |
+  | Kuzu · STARLINK | **1,026** | 1,640 | 338 / 448 | 41 / 32 |
+
+- Relate: for a small task, the subgraph is faster (no 560 ms open) and uses **5× less memory** (47 MB). For a big task the overlay load dominates (5 s for 143k conjunctions), so the base graph barely matters.
+- Kuzu: opening is cheap (about 40 ms), so a full copy always wins on time. Building a new store costs more than opening a big one, and Kuzu's bulk load also raises peak memory.
+- Conclusion: **with Relate, small extracted task graphs are the right shape** for on-the-fly work, especially where memory is tight (on board). With Kuzu, open the big store and query it.
+- Rerun after a review found Kuzu ran q07 twice (reference + rewrite) while Relate ran it once. Fixing that moved Kuzu's totals by under 6% and changed no conclusion.
+- Evidence: `results/opencost-relate-20261205T024548+0000.json`, `results/opencost-kuzu-20261205T024557+0000.json`.
+- Status: verified.
+
+## 2026-12-05 · E1 · Relate vs Kuzu on the real catalogue + one week of conjunctions
+- Same GraphData, same query pack, same machine. Each phase (build, overlay, cold/warm queries, one-session run) ran in its own spawned process. "Engine MB" = peak RSS minus the interpreter's RSS before the engine was imported. Engines: relate-db 1.5.0; kuzu 0.11.3 (the last release, 2025-10-10; the project looks unmaintained), with default threads and with 1 thread.
+- **Answers:** all 11 reference queries return identical result hashes on both engines, except q07 on Kuzu (bug below).
+- **Kuzu correctness bug (0.11.3):** in a grouped `RETURN`, combining `count(DISTINCT x)` with any other aggregate returns 0/null for the others. Even `count(*)` returns 0. Reproduction on the fixtures:
+
+  ```
+  MATCH (:Series {name:'STARLINK'})<-[:IN_SERIES]-(a)-[c:CLOSE_APPROACH]-(d)-[:FRAGMENT_OF]->(p)
+  RETURN p.name, count(DISTINCT a), count(c)   →  ['FENGYUN 1C', 2, 0]   (correct: 2, 3)
+  ```
+
+  Each aggregate alone is right. The rewrite in `Query.variants["kuzu"]` matches the reference. My first rewrite grouped by parent node instead of parent name: it passed on the fixtures but failed on real data (many parents are named "CZ-4 R/B"). The hash comparison caught it, and `test_q07_variant_handles_shared_parent_names` now covers it.
+- Build, load, storage and memory:
+
+  | | Relate | Kuzu |
+  |---|---|---|
+  | Master build (78,775 nodes / 200,655 rels) | 8.0 s | **1.3 s** |
+  | Master file | 66 MB | **23 MB** |
+  | Overlay load (189k rels) | 6.9 s | **0.75 s** |
+  | Open read-only | 630–680 ms | **23 ms** |
+  | One session: open + all 11 queries | 2.5–2.7 s | **0.7 s** |
+  | One session: engine MB after open / peak (master + overlay) | 375 / 481 | **119 / 192–207** |
+
+- Queries (warm median ms) split cleanly by workload:
+
+  | Workload | Queries | Relate | Kuzu |
+  |---|---|---|---|
+  | Point lookup / short traversal | q02, q05, q10 | **0.08–0.72** | 1.6–17 (q02: 11 with a literal key, see below) |
+  | Scan + aggregate over 71k objects | q01, q03, q04 | 10–37 | **4–17** |
+  | Scan + aggregate over 189k conjunctions | q06, q08, q09, q11 | 156–492 | **22–250** |
+  | 3-hop selective | q07 | 46 | 33 (variant 36) |
+
+  Relate is 20–200× faster on lookups and traversals (in-memory, pointer-chasing). Kuzu is 2–9× faster on scans and aggregations (columnar). Kuzu with 1 thread is no slower, so parallelism isn't the reason.
+- **Relate loading finding:** `UNWIND $rows AS r CREATE (n:L) SET n = r` is **3.7× slower** than `CREATE (n:L {a: r.a, ...})`: 6.5 s vs 1.7 s for 71k objects with about 15 properties each. A unique constraint created before the load costs about 15% more than one created after. With both changes, the master build dropped from 13.2 s to 8.0 s and the file from 76 to 66 MB. Batch size (1k–50k rows) makes no difference. `LOAD CSV` exists but refuses local files ("file unavailable").
+- Relate's open cost and memory point the same way: it loads the whole store into memory, at about 5.7× the file size in RSS right after opening (375 MB for the 66 MB task copy). So the study's claim that Relate's footprint is far below Kuzu's (unverified, from another dataset) **doesn't hold here**: Relate's file is 2.8× bigger and its steady-state memory about 2.3× higher (481 vs 207 MB peak).
+- Memory figures vary by about 15% between runs. Treat them as ranges.
+- Evidence: `results/compare-relate+kuzu+kuzu-1-20261205T020359+0000.json`, masters' manifests in `data/graphs/`.
+- Status: verified.
+
 ## 2026-12-05 · correction and store open cost (prompted by a Gemini review)
 - Correction: every measurement in this log ran on **relate-db 1.5.0** (this project's venv). Earlier entries said 1.2.0, the hackathon venv's version. The bench and manifest files always recorded 1.5.0.
 - Opening a store costs time in proportion to its size, because Relate loads the whole file into memory. Read-only open, median of 5:

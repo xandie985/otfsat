@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+# Project root: data/ and results/ live here. OTFSAT_ROOT overrides it (the Docker image installs the package into
+# site-packages, so the source location isn't the project root there).
+ROOT = Path(os.environ.get("OTFSAT_ROOT") or Path(__file__).resolve().parent.parent)
 RAW = ROOT / "data" / "raw"
 
 

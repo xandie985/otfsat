@@ -109,6 +109,7 @@ def load(path: str | Path, min_series: int = 10) -> GraphData:
                 g.rel_batch("OWNED_BY", "Object", "Owner").add(norad, owner)
 
     g.add_nodes("Object", "norad_id", objects)
+    g.declare("Object", stub=bool)  # set on overlay stubs; declared so schema-first engines have the column
     for lid, l in launches.items():
         if l["site"]:
             sites.add(l["site"])

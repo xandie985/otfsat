@@ -2,18 +2,19 @@
 
 Using [Relate](https://relatedb.ai), Neo4j's embedded in-memory graph database, to improve satellite workflows. The idea is small graphs that are built, queried and thrown away on the fly, on board or in the ground segment.
 
-Status: the skeleton runs end to end on real CelesTrak data (catalogue plus one week of conjunctions). Only the Relate backend exists so far.
+Status: runs end to end on real CelesTrak data (catalogue plus one week of conjunctions) on two engines, Relate and Kuzu, with a side-by-side comparison and an open-cost experiment. Results are in [`docs/findings.md`](docs/findings.md).
 
 ## Docs
 
 - [`docs/00-baseline.md`](docs/00-baseline.md): what Relate is and isn't, design rules, reusable assets, open questions.
 - [`docs/01-brainstorm.md`](docs/01-brainstorm.md): project directions scored against Relate's strengths, with a recommendation.
 - [`docs/findings.md`](docs/findings.md): dated log of verified facts and measurements.
+- [`docs/02-metrics-audit.md`](docs/02-metrics-audit.md): every metric, how it's measured, what it includes, known caveats.
 
 ## Setup
 
 ```bash
-uv venv --python 3.12 && uv pip install -e ".[dev]"
+uv venv --python 3.12 && uv pip install -e ".[dev]"     # dev includes Kuzu + pyarrow
 .venv/bin/python -m pytest -q
 ```
 
@@ -27,8 +28,23 @@ otfsat import satcat ~/Downloads/satcat.csv   # or register a file you downloade
 otfsat build                       # catalogue -> data/graphs/ssa-master.rl (immutable, checksummed manifest)
 otfsat queries                     # the SSA query pack
 otfsat bench                       # task copy + conjunction overlay + query pack -> table + results/*.json
+otfsat --backend kuzu build        # the same master for another engine (data/graphs/ssa-master.kuzu)
+otfsat compare --backends relate,kuzu,kuzu:1 --repeat 3   # engines interleaved; medians ± range, answer hashes
+otfsat report results/compare-*.json          # re-print a saved result
+otfsat opencost --series STARLINK ONEWEB       # full task copy vs extracted task subgraph
 otfsat query "MATCH (o:Object {norad_id: 25544}) RETURN o.name" --socrates data/raw/socrates/sort-minRange.csv
 ```
+
+### Docker (resource usage under limits)
+
+```bash
+docker/run.sh                       # 4 CPUs, 4 GB, swap off; one container per engine
+CPUS=1 MEM=1g TAG=small docker/run.sh   # constrained profile; OOM kills are recorded
+```
+
+Each container runs build + compare + opencost under `otfsat.cgmon`, which samples the kernel's cgroup accounting (memory.peak, anon vs page cache, CPU). The script then prints, per phase, the cgroup figures next to the in-process ones (`results/docker/<TAG>/summary.txt`).
+
+Every result records the power source; `compare` and `opencost` warn when a laptop isn't on AC (battery made runs ~2× slower here).
 
 `fetch` won't download again before the source's update interval has passed, and it stops on any non-200 response, as CelesTrak's usage policy asks.
 
@@ -40,9 +56,12 @@ otfsat query "MATCH (o:Object {norad_id: 25544}) RETURN o.name" --socrates data/
 | `otfsat/model.py` | `GraphData`, the backend-neutral graph that every loader produces and every backend builds from |
 | `otfsat/loaders/` | One loader per dataset: `satcat` (master graph), `socrates` (close-approach overlay) |
 | `otfsat/store.py` | Immutable master + manifest; `task_copy()` makes a disposable copy and verifies the master's checksum before and after |
-| `otfsat/backends/` | Engine interface. `relate` today; Kuzu, SQLite/DuckDB and networkx go here for comparisons |
-| `otfsat/queries/ssa.py` | Query pack: question, hop count, reference Cypher, fully ordered results |
-| `otfsat/bench.py` | Runs a pack on a task copy: cold/warm timings, result hashes that compare across engines |
+| `otfsat/backends/` | Engine interface: `relate`, `kuzu` (schema inferred from GraphData, bulk `COPY` from Arrow) |
+| `otfsat/queries/ssa.py` | Query pack: question, hop count, reference Cypher, fully ordered results, engine-specific `variants` |
+| `otfsat/bench.py` | Runs a pack on a task copy, each phase in its own process: timings, engine memory, result hashes |
+| `otfsat/opencost.py` | Full task copy vs extracted task subgraph, with an answer-equality check |
+| `otfsat/cgmon.py` | cgroup v2 monitor for containers, and per-phase slicing of its samples |
+| `docker/` | Pinned image (`requirements.lock`) and `run.sh` |
 
 ## Graph (SSA scenario)
 

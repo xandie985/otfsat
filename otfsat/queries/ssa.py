@@ -2,9 +2,13 @@
 
 Each query has a plain-English question (for later LLM / Text2Cypher evaluation), a hop count (shallow queries are the
 control group: the study says graphs help multi-hop questions, not shallow ones), and a fully ordered result, with
-tie-breakers, so result hashes compare across engines and runs.
+tie-breakers, so result hashes compare across engines and runs. Rule: every ORDER BY that feeds a LIMIT must end in
+keys that make rows unique (ids, plus `tca` where the same pair can meet twice in a week).
 
-Cypher here is the reference semantics. Engines without Cypher get their own translation next to it later.
+`cypher` is the reference semantics and runs on every engine, so a wrong answer shows up as a hash mismatch.
+`variants` holds an engine-specific rewrite of the same question where an engine can't run the reference correctly
+(a bug or a dialect gap). The bench runs it as an extra row `<id>@<engine>`, so the engine's speed can still be
+compared without hiding the failure.
 """
 from __future__ import annotations
 
@@ -22,6 +26,7 @@ class Query:
     cypher: str
     overlay: bool = False  # needs the SOCRATES overlay
     params: dict[str, Any] = field(default_factory=dict)
+    variants: dict[str, str] = field(default_factory=dict)  # engine name -> rewrite of the same question
 
 
 PACK: list[Query] = [
@@ -52,14 +57,22 @@ PACK: list[Query] = [
         WITH a, b, c ORDER BY coalesce(c.max_prob, 0.0) DESC, c.min_range_km, c.tca, a.norad_id, b.norad_id LIMIT 10
         OPTIONAL MATCH (a)-[:OWNED_BY]->(oa:Owner)
         OPTIONAL MATCH (b)-[:OWNED_BY]->(ob:Owner)
-        RETURN a.name AS primary, oa.code AS primary_owner, b.name AS secondary, b.type AS secondary_type,
+        RETURN a.name AS primary_object, oa.code AS primary_owner, b.name AS secondary_object, b.type AS secondary_type,
                ob.code AS secondary_owner, c.tca AS tca, c.min_range_km AS range_km, c.max_prob AS max_prob
         ORDER BY coalesce(max_prob, 0.0) DESC, range_km, tca, a.norad_id, b.norad_id""", overlay=True),
     Query("q07_series_vs_breakup_debris", "Which breakups' debris come close to $series satellites this week?", 3, """
         MATCH (:Series {name: $series})<-[:IN_SERIES]-(a:Object)-[c:CLOSE_APPROACH]-(d:Object)-[:FRAGMENT_OF]->(p:Object)
         RETURN p.name AS breakup_parent, count(DISTINCT a) AS members_at_risk, count(c) AS approaches,
                min(c.min_range_km) AS closest_km
-        ORDER BY approaches DESC, breakup_parent LIMIT 10""", overlay=True, params={"series": None}),
+        ORDER BY approaches DESC, breakup_parent LIMIT 10""", overlay=True, params={"series": None},
+        # Kuzu 0.11.3 returns 0/null for count(c) and min() when count(DISTINCT a) shares the grouped RETURN.
+        # Grouping by (parent name, member) first and then by name needs no DISTINCT. Group by the *name*, not the
+        # node: several parents share a name ("CZ-4 R/B"), and the reference groups by name.
+        variants={"kuzu": """
+        MATCH (:Series {name: $series})<-[:IN_SERIES]-(a:Object)-[c:CLOSE_APPROACH]-(d:Object)-[:FRAGMENT_OF]->(p:Object)
+        WITH p.name AS parent, a, count(c) AS n, min(c.min_range_km) AS m
+        RETURN parent AS breakup_parent, count(a) AS members_at_risk, sum(n) AS approaches, min(m) AS closest_km
+        ORDER BY approaches DESC, breakup_parent LIMIT 10"""}),
     Query("q08_cross_owner_pairs", "Which pairs of different owners have the most close approaches between their objects?", 3, """
         MATCH (oa:Owner)<-[:OWNED_BY]-(:Object)-[c:CLOSE_APPROACH]->(:Object)-[:OWNED_BY]->(ob:Owner)
         WHERE oa <> ob
@@ -73,6 +86,14 @@ PACK: list[Query] = [
         MATCH (a:Object {norad_id: $norad_id})-[:CLOSE_APPROACH*1..2]-(b:Object)
         WHERE b <> a
         RETURN count(DISTINCT b) AS objects""", overlay=True, params={"norad_id": None}),
+    Query("q11_series_triage", "Which $series satellites have the riskiest approaches this week, with what, owned by whom, from which breakup?", 3, """
+        MATCH (:Series {name: $series})<-[:IN_SERIES]-(a:Object)-[c:CLOSE_APPROACH]-(b:Object)
+        WITH a, b, c ORDER BY coalesce(c.max_prob, 0.0) DESC, c.min_range_km, a.norad_id, b.norad_id, c.tca LIMIT 20
+        OPTIONAL MATCH (b)-[:OWNED_BY]->(ob:Owner)
+        OPTIONAL MATCH (b)-[:FRAGMENT_OF]->(p:Object)
+        RETURN a.name AS member, b.name AS other, b.type AS other_type, ob.code AS other_owner, p.name AS breakup_parent,
+               c.tca AS tca, c.min_range_km AS range_km, c.max_prob AS max_prob
+        ORDER BY coalesce(max_prob, 0.0) DESC, range_km, a.norad_id, b.norad_id, tca""", overlay=True, params={"series": None}),
 ]
 
 

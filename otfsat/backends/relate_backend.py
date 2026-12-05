@@ -65,18 +65,24 @@ class RelateSession:
     def add(self, g: GraphData) -> dict[str, Any]:
         """Create GraphData's nodes and relationships. Endpoints are matched on key properties."""
         created_nodes, created_rels, missing = 0, 0, {}
+        # Explicit property maps, not `SET n = r`: on 71k catalogue objects that is 1.7 s instead of 6.5 s
+        # (relate-db 1.5.0, docs/findings.md). A key missing from a row evaluates to null, and null isn't stored.
+        for label, rows in g.nodes.items():
+            props = _props_map(rows, "r")
+            for chunk in _chunks(rows):
+                created_nodes += self._exec(f"UNWIND $rows AS r CREATE (n:{ident(label)} {props}) RETURN count(n)",
+                                            {"rows": chunk})
+        # Constraints after the nodes (cheaper than maintaining them row by row), before the relationships,
+        # whose endpoint MATCHes need the index. A duplicate key makes constraint creation fail.
         for label, key in g.keys.items():
             self.db.execute(f"CREATE CONSTRAINT {ident(label.lower())}_{ident(key)} IF NOT EXISTS "
                             f"FOR (n:{ident(label)}) REQUIRE n.{ident(key)} IS UNIQUE").consume()
-        for label, rows in g.nodes.items():
-            for chunk in _chunks(rows):
-                created_nodes += self._exec(f"UNWIND $rows AS r CREATE (n:{ident(label)}) SET n = r RETURN count(n)",
-                                            {"rows": chunk})
         for b in g.rels:
             sk, dk = ident(g.keys.get(b.src_label) or _key_of(self, b.src_label)), ident(g.keys.get(b.dst_label) or _key_of(self, b.dst_label))
+            props = _props_map([r["props"] for r in b.rows], "r.props")
             q = (f"UNWIND $rows AS r MATCH (a:{ident(b.src_label)} {{{sk}: r.src}}) "
                  f"MATCH (z:{ident(b.dst_label)} {{{dk}: r.dst}}) "
-                 f"CREATE (a)-[x:{ident(b.type)}]->(z) SET x = r.props RETURN count(x)")
+                 f"CREATE (a)-[x:{ident(b.type)} {props}]->(z) RETURN count(x)")
             n = sum(self._exec(q, {"rows": chunk}) for chunk in _chunks(b.rows))
             created_rels += n
             if n != len(b.rows):
@@ -86,6 +92,12 @@ class RelateSession:
 
     def close(self) -> None:
         self.db.close()
+
+
+def _props_map(rows: list[dict[str, Any]], var: str) -> str:
+    """`{a: r.a, b: r.b}` over every key any row has ("" when there are none)."""
+    keys = sorted({k for r in rows for k in r})
+    return "{" + ", ".join(f"{ident(k)}: {var}.{ident(k)}" for k in keys) + "}" if keys else ""
 
 
 def _key_of(session: RelateSession, label: str) -> str:

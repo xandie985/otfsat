@@ -1,0 +1,11 @@
+# Same versions as the native venv, so container and native numbers compare like for like.
+relate-db==1.5.0
+kuzu==0.11.3
+pyarrow==26.0.1
+psutil==7.2.2
+httpx==0.29.0
+httpcore==1.0.9
+anyio==4.16.0
+certifi==2026.11.20
+h11==0.16.0
+idna==3.21

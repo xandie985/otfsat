@@ -30,7 +30,7 @@ class MasterChanged(RuntimeError):
 
 
 def manifest_path(master: Path) -> Path:
-    return master.with_name(master.stem + ".manifest.json")
+    return master.with_name(master.name + ".manifest.json")  # ssa-master.rl.manifest.json, one per engine
 
 
 def build_master(g: GraphData, path: Path, backend: Backend, force: bool = False) -> dict:
@@ -65,8 +65,9 @@ def verify_master(master: Path) -> dict:
 
 
 @contextmanager
-def task_copy(master: Path, tasks_dir: Path = TASKS, task_id: str | None = None, keep: bool = False) -> Iterator[Path]:
+def task_copy(master: Path, tasks_dir: Path | None = None, task_id: str | None = None, keep: bool = False) -> Iterator[Path]:
     verify_master(master)
+    tasks_dir = tasks_dir or TASKS  # read at call time, so tests can redirect it
     tasks_dir.mkdir(parents=True, exist_ok=True)
     copy = tasks_dir / f"task-{task_id or uuid.uuid4().hex[:8]}{master.suffix}"
     shutil.copy2(master, copy)

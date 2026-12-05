@@ -46,9 +46,18 @@ class Backend(Protocol):
     def version(self) -> str: ...
 
 
+NAMES = ("relate", "kuzu")
+
+
 def get(name: str) -> Backend:
-    if name == "relate":
+    """`relate`, `kuzu`, or `kuzu:1` (Kuzu limited to one query thread)."""
+    base, _, opt = name.partition(":")
+    if base == "relate":
         from .relate_backend import RelateBackend
 
         return RelateBackend()
-    raise ValueError(f"unknown backend {name!r} (available: relate)")
+    if base == "kuzu":
+        from .kuzu_backend import KuzuBackend
+
+        return KuzuBackend(max_threads=int(opt) if opt else None)
+    raise ValueError(f"unknown backend {name!r} (available: {', '.join(NAMES)}, kuzu:<threads>)")

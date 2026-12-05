@@ -1,26 +1,34 @@
 """otfsat command line.
 
-    otfsat datasets                      list registered datasets and what's downloaded
-    otfsat fetch satcat|socrates         download one (respects the source's update interval)
-    otfsat build                         SATCAT -> immutable master graph + manifest
-    otfsat queries                       list the SSA query pack
-    otfsat bench [--no-overlay]          task copy + SOCRATES overlay + query pack -> timings and result hashes
-    otfsat query "CYPHER" [-p k=v ...]   one ad-hoc read-only query on a task copy
+    otfsat datasets                        list registered datasets and what's downloaded
+    otfsat fetch satcat|socrates           download one (respects the source's update interval)
+    otfsat import satcat|socrates FILE     register a file you downloaded yourself
+    otfsat [--backend B] build             SATCAT -> immutable master for engine B + manifest
+    otfsat queries                         list the SSA query pack
+    otfsat [--backend B] bench             task copy + SOCRATES overlay + query pack -> timings and result hashes
+    otfsat compare --backends relate,kuzu  bench each engine N times (--repeat), isolated processes, side by side
+    otfsat report FILE...                  re-render saved results side by side (e.g. from separate containers)
+    otfsat [--backend B] opencost          full task copy vs extracted task subgraph, for one series
+    otfsat [--backend B] query "CYPHER"    one ad-hoc read-only query on a task copy
+
+Engines: relate (default), kuzu, kuzu:<threads>. Each engine has its own master: data/graphs/ssa-master<suffix>.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from . import bench, datasets, store
 from .backends import get as get_backend
-from .loaders import satcat, socrates
 from .queries.ssa import PACK
 
-DEFAULT_MASTER = store.GRAPHS / "ssa-master.rl"
+
+def default_master(backend: str) -> Path:
+    return store.GRAPHS / f"ssa-master{get_backend(backend).suffix}"
 
 
 def _param(s: str) -> tuple[str, Any]:
@@ -31,12 +39,23 @@ def _param(s: str) -> tuple[str, Any]:
         return k, v
 
 
-def _overlay_loader(path: Path | None):
-    if path is None:
+def _overlay_path(a, required: bool = False) -> Path | None:
+    if getattr(a, "no_overlay", False):
         return None
-    if not path.exists():
-        sys.exit(f"overlay file not found: {path} (run `otfsat fetch socrates` or pass --socrates)")
-    return lambda ids: socrates.load(path, known_norad_ids=ids)
+    p = Path(a.socrates) if a.socrates else datasets.raw_path("socrates")
+    if p.exists():
+        return p
+    if a.socrates or required:
+        sys.exit(f"overlay file not found: {p} (run `otfsat fetch socrates` or pass --socrates)")
+    print(f"note: {p} not found, running without overlay", file=sys.stderr)
+    return None
+
+
+def _satcat_path(a) -> Path:
+    p = Path(a.satcat) if getattr(a, "satcat", None) else datasets.raw_path("satcat")
+    if not p.exists():
+        sys.exit(f"SATCAT file not found: {p} (run `otfsat fetch satcat` or pass --satcat)")
+    return p
 
 
 def cmd_datasets(a) -> int:
@@ -52,50 +71,101 @@ def cmd_fetch(a) -> int:
     return 0
 
 
+def cmd_import(a) -> int:
+    print(json.dumps(datasets.import_file(a.name, Path(a.path)), indent=2))
+    return 0
+
+
 def cmd_build(a) -> int:
-    src = Path(a.satcat) if a.satcat else datasets.raw_path("satcat")
-    if not src.exists():
-        sys.exit(f"SATCAT file not found: {src} (run `otfsat fetch satcat` or pass --satcat)")
-    g = satcat.load(src, min_series=a.min_series)
-    m = store.build_master(g, Path(a.out), get_backend(a.backend), force=a.force)
-    print(json.dumps({k: m[k] for k in ("path", "bytes", "build_seconds", "sha256", "loaded", "notes")}, indent=2))
+    out = Path(a.out) if a.out else default_master(a.backend)
+    if out.exists() and not a.force:
+        raise FileExistsError(f"{out} exists; masters are immutable (use --force to replace it)")
+    m = bench.in_child(bench.phase_build, a.backend, str(_satcat_path(a)), str(out), a.force, a.min_series,
+                       isolate=not a.in_process)
+    print(json.dumps({k: m.get(k) for k in ("path", "backend", "backend_version", "bytes", "parse_seconds",
+                                             "build_seconds", "memory", "loaded", "notes")}, indent=2))
     return 0
 
 
 def cmd_queries(a) -> int:
     for q in PACK:
-        print(f"{q.id:32} hops={q.hops} overlay={'yes' if q.overlay else 'no ':3}  {q.question}")
+        extra = f"  [variants: {', '.join(q.variants)}]" if q.variants else ""
+        print(f"{q.id:32} hops={q.hops} overlay={'yes' if q.overlay else 'no ':3}  {q.question}{extra}")
     return 0
 
 
-def cmd_bench(a) -> int:
-    sock = None if a.no_overlay else Path(a.socrates) if a.socrates else datasets.raw_path("socrates")
-    if sock is not None and not sock.exists() and not a.socrates:
-        print(f"note: {sock} not found, running without overlay", file=sys.stderr)
-        sock = None
-    params = dict(_param(p) for p in a.param)
+def _bench_one(a, backend: str) -> dict:
     qs = [q for q in PACK if not a.only or q.id in a.only]
-    r = bench.run(get_backend(a.backend), Path(a.master), qs, overlay_loader=_overlay_loader(sock),
-                  warm=a.warm, timeout_s=a.timeout, params=params, keep_task=a.keep_task)
+    master = Path(a.master) if a.master else default_master(backend)
+    return bench.run(backend, master, qs, overlay_path=_overlay_path(a), warm=a.warm, timeout_s=a.timeout,
+                     params=dict(_param(p) for p in a.param), keep_task=a.keep_task, isolate=not a.in_process)
+
+
+def cmd_bench(a) -> int:
+    r = _bench_one(a, a.backend)
     path = bench.save(r)
     print(bench.table(r))
-    if r["overlay"]:
-        print(f"\noverlay: {r['overlay']['loaded']} in {r['overlay']['seconds']} s")
-    print(f"peak RSS {r['peak_rss_mb']} MB (whole process) · saved {path}")
-    return 1 if any(q.get("error") for q in r["queries"]) else 0
+    print(f"saved {path}")
+    return 1 if any(q.get("error") and not q.get("variant") for q in r["queries"]) and a.strict else 0
+
+
+def cmd_compare(a) -> int:
+    if a.master:
+        sys.exit("compare uses each engine's default master; build them with `otfsat --backend <name> build`")
+    names = a.backends.split(",")
+    groups: dict[str, list[dict]] = {n: [] for n in names}
+    for i in range(a.repeat):
+        for name in names:  # interleave engines, so slow drift on the machine hits all of them alike
+            print(f"repeat {i + 1}/{a.repeat}: {name} …", file=sys.stderr)
+            groups[name].append(_bench_one(a, name))
+    summary = bench.compare(list(groups.values()))
+    first = groups[names[0]][0]
+    out = {"started_utc": first["started_utc"], "backend": "+".join(names), "repeat": a.repeat,
+           "groups": groups, "table": summary}
+    path = bench.save(out, prefix="compare")
+    print(summary)
+    print(f"\nsaved {path}")
+    return 0
+
+
+def cmd_report(a) -> int:
+    """Re-render saved compare results side by side (e.g. one file per engine from separate Docker containers)."""
+    groups: list[list[dict]] = []
+    for f in a.files:
+        d = json.loads(Path(f).read_text())
+        if "groups" in d:
+            groups += list(d["groups"].values())
+        elif "runs" in d:  # older single-repeat format
+            groups += [[r] for r in d["runs"]]
+        else:
+            groups.append([d])
+    print(bench.compare(groups))
+    return 0
+
+
+def cmd_opencost(a) -> int:
+    from . import opencost
+
+    master = Path(a.master) if a.master else default_master(a.backend)
+    reports = []
+    for series in a.series:
+        r = opencost.run(a.backend, master, _satcat_path(a), _overlay_path(a, required=True), series,
+                         isolate=not a.in_process)
+        reports.append(r)
+        print(opencost.report(r) + "\n")
+    out = {"started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+           "backend": a.backend, "runs": reports}
+    print(f"saved {bench.save(out, prefix='opencost')}")
+    return 0 if all(all(r["same_answers"].values()) for r in reports) else 1
 
 
 def cmd_query(a) -> int:
     backend = get_backend(a.backend)
-    loader = _overlay_loader(Path(a.socrates)) if a.socrates else None
-    with store.task_copy(Path(a.master)) as task:
-        if loader:
-            s = backend.open(task, read_only=False)
-            try:
-                ids = {r[0] for r in s.run("MATCH (o:Object) RETURN o.norad_id").rows}
-                s.add(loader(ids))
-            finally:
-                s.close()
+    overlay = Path(a.socrates) if a.socrates else None
+    master = Path(a.master) if a.master else default_master(a.backend)
+    with store.task_copy(master) as task:
+        if overlay:
+            bench.phase_overlay(a.backend, str(task), str(overlay))
         s = backend.open(task, read_only=True, timeout_s=a.timeout)
         try:
             res = s.run(a.cypher, dict(_param(p) for p in a.param))
@@ -111,43 +181,56 @@ def cmd_query(a) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="otfsat", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--backend", default="relate")
+    ap.add_argument("--backend", default="relate", help="relate, kuzu or kuzu:<threads>")
+    ap.add_argument("--in-process", action="store_true", help="don't isolate phases in child processes (debugging)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("datasets").set_defaults(fn=cmd_datasets)
+    ready = [d.name for d in datasets.DATASETS.values() if d.status == "ready"]
 
     p = sub.add_parser("fetch")
-    p.add_argument("name", choices=[d.name for d in datasets.DATASETS.values() if d.status == "ready"])
+    p.add_argument("name", choices=ready)
     p.add_argument("--force", action="store_true", help="ignore the source's update interval")
     p.set_defaults(fn=cmd_fetch)
 
     p = sub.add_parser("import", help="register a file you downloaded yourself")
-    p.add_argument("name", choices=[d.name for d in datasets.DATASETS.values() if d.status == "ready"])
+    p.add_argument("name", choices=ready)
     p.add_argument("path")
-    p.set_defaults(fn=lambda a: print(json.dumps(datasets.import_file(a.name, Path(a.path)), indent=2)) or 0)
+    p.set_defaults(fn=cmd_import)
 
     p = sub.add_parser("build")
     p.add_argument("--satcat", help="SATCAT CSV (default: data/raw/satcat/satcat.csv)")
-    p.add_argument("--out", default=str(DEFAULT_MASTER))
+    p.add_argument("--out", help="store path (default: data/graphs/ssa-master<suffix>)")
     p.add_argument("--min-series", type=int, default=10)
     p.add_argument("--force", action="store_true", help="replace an existing master")
     p.set_defaults(fn=cmd_build)
 
     sub.add_parser("queries").set_defaults(fn=cmd_queries)
 
-    for name, fn in (("bench", cmd_bench), ("query", cmd_query)):
+    p = sub.add_parser("report", help="re-render saved compare/bench JSON files side by side")
+    p.add_argument("files", nargs="+")
+    p.set_defaults(fn=cmd_report)
+
+    for name, fn in (("bench", cmd_bench), ("compare", cmd_compare), ("opencost", cmd_opencost), ("query", cmd_query)):
         p = sub.add_parser(name)
-        p.add_argument("--master", default=str(DEFAULT_MASTER))
-        p.add_argument("--socrates", help="SOCRATES CSV (bench default: data/raw/socrates/sort-minRange.csv)")
+        p.add_argument("--master", help="master store (default: data/graphs/ssa-master<suffix>)")
+        p.add_argument("--socrates", help="SOCRATES CSV (default: data/raw/socrates/sort-minRange.csv)")
         p.add_argument("-p", "--param", action="append", default=[], help="query parameter k=v (v parsed as JSON)")
         p.add_argument("--timeout", type=float, default=30.0, help="per-statement timeout, seconds")
         p.set_defaults(fn=fn)
-        if name == "bench":
+        if name in ("bench", "compare"):
             p.add_argument("--no-overlay", action="store_true")
             p.add_argument("--warm", type=int, default=5)
             p.add_argument("--only", nargs="*", help="query ids to run")
             p.add_argument("--keep-task", action="store_true", help="keep the task copy for inspection")
-        else:
+            p.add_argument("--strict", action="store_true", help="exit 1 if a reference query errors")
+        if name == "compare":
+            p.add_argument("--backends", default="relate,kuzu", help="comma-separated; the first is the reference")
+            p.add_argument("--repeat", type=int, default=3, help="full bench runs per engine (medians and ranges)")
+        if name == "opencost":
+            p.add_argument("--satcat", help="SATCAT CSV (default: data/raw/satcat/satcat.csv)")
+            p.add_argument("--series", nargs="+", default=["STARLINK", "ONEWEB"])
+        if name == "query":
             p.add_argument("cypher")
             p.add_argument("--limit", type=int, default=20)
 
