@@ -12,7 +12,8 @@ dependencies = [
 
 [project.optional-dependencies]
 kuzu = ["kuzu>=0.11", "pyarrow>=14"]
-dev = ["pytest>=8", "kuzu>=0.11", "pyarrow>=14"]
+docs = ["pdfplumber>=0.11", "pypdf>=5"]
+dev = ["pytest>=8", "kuzu>=0.11", "pyarrow>=14", "pdfplumber>=0.11", "pypdf>=5"]
 
 [project.scripts]
 otfsat = "otfsat.cli:main"

@@ -1,7 +1,7 @@
 """otfsat command line.
 
     otfsat datasets                        list registered datasets and what's downloaded
-    otfsat fetch satcat|socrates           download one (respects the source's update interval)
+    otfsat fetch satcat|socrates|shuttle-mal   download one (respects the source's update interval)
     otfsat import satcat|socrates FILE     register a file you downloaded yourself
     otfsat [--backend B] build             SATCAT -> immutable master for engine B + manifest
     otfsat queries                         list the SSA query pack
@@ -10,6 +10,8 @@
     otfsat report FILE...                  re-render saved results side by side (e.g. from separate containers)
     otfsat [--backend B] opencost          full task copy vs extracted task subgraph, for one series
     otfsat [--backend B] query "CYPHER"    one ad-hoc read-only query on a task copy
+    otfsat [--backend B] fdir build        Shuttle bus-loss tables (PDF) -> fdir master for engine B
+    otfsat fdir eval --backends relate,kuzu   alarms -> root-cause bus: top-1/top-3, latency, memory, agreement
 
 Engines: relate (default), kuzu, kuzu:<threads>. Each engine has its own master: data/graphs/ssa-master<suffix>.
 """
@@ -179,6 +181,34 @@ def cmd_query(a) -> int:
     return 0
 
 
+def cmd_fdir(a) -> int:
+    from . import fdir
+
+    if a.action == "build":
+        pdf = Path(a.pdf) if a.pdf else datasets.raw_path("shuttle-mal")
+        if not pdf.exists():
+            sys.exit(f"PDF not found: {pdf} (run `otfsat fetch shuttle-mal` or pass --pdf)")
+        out = Path(a.out) if a.out else fdir.default_master(a.backend)
+        if out.exists() and not a.force:
+            raise FileExistsError(f"{out} exists; masters are immutable (use --force to replace it)")
+        m = bench.in_child(fdir.phase_build, a.backend, str(pdf), str(out), a.force, isolate=not a.in_process)
+        print(json.dumps({k: m.get(k) for k in ("path", "backend", "backend_version", "bytes", "parse_seconds",
+                                                 "build_seconds", "memory", "input", "loaded", "notes")}, indent=2))
+        return 0
+    names = a.backends.split(",")
+    masters = {b: fdir.default_master(b) for b in names}
+    missing = [str(p) for p in masters.values() if not p.exists()]
+    if missing:
+        sys.exit(f"no fdir master: {', '.join(missing)} (run `otfsat --backend B fdir build`)")
+    r = fdir.run(names, masters, trials=a.trials, fracs=tuple(float(x) for x in a.frac.split(",")),
+                 distractors=tuple(int(x) for x in a.distractors.split(",")), seed=a.seed, isolate=not a.in_process)
+    r["started_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    print(fdir.report(r))
+    print(f"saved {bench.save(r, prefix='fdir')}")
+    agree = [v for e in r["engines"].values() for k, d in e.items() if k.startswith("same_answers") for v in d.values()]
+    return 0 if all(v == 1 for v in agree) and not any(e["n_errors"] for e in r["engines"].values()) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="otfsat", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--backend", default="relate", help="relate, kuzu or kuzu:<threads>")
@@ -233,6 +263,18 @@ def main(argv: list[str] | None = None) -> int:
         if name == "query":
             p.add_argument("cypher")
             p.add_argument("--limit", type=int, default=20)
+
+    p = sub.add_parser("fdir", help="alarm -> root cause on the Shuttle bus-loss graph (docs/04-fdir-prototype.md)")
+    p.add_argument("action", choices=["build", "eval"])
+    p.add_argument("--pdf", help="Malfunction Procedures PDF (default: data/raw/shuttle-mal/...)")
+    p.add_argument("--out", help="master path (default: data/graphs/fdir-master<suffix>)")
+    p.add_argument("--force", action="store_true", help="replace an existing master")
+    p.add_argument("--backends", default="relate,kuzu", help="eval: comma-separated; the first is the reference")
+    p.add_argument("--trials", type=int, default=5, help="eval: observations per bus")
+    p.add_argument("--frac", default="0.2,0.4,0.7", help="eval: shares of a bus's indications observed (comma list)")
+    p.add_argument("--distractors", default="0,3,10", help="eval: indications of other buses mixed in (comma list)")
+    p.add_argument("--seed", type=int, default=1)
+    p.set_defaults(fn=cmd_fdir)
 
     a = ap.parse_args(argv)
     return a.fn(a)

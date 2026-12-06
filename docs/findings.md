@@ -2,6 +2,26 @@
 
 Newest first. Each entry gives the date, what was found, the evidence, and whether it's **verified** or **unverified**.
 
+## 2026-12-05 · Direction A prototype: Shuttle bus-loss graph, alarm → root cause on Relate and Kuzu
+Full write-up in [04-fdir-prototype.md](04-fdir-prototype.md).
+
+**Graph.** A deterministic parser (no LLM) reads NASA JSC-48027's 120 bus-loss tables (215 table bands on 184 pages) into 128 Bus, 1,695 Equipment and 938 Indication nodes, plus 5,065 edges, each with its source page. **Verified:**
+- An independent parser (pypdf) finds 99.3–99.9% of edge texts on the cited page; every miss I read is pypdf's ordering, not a parse error.
+- 13 full tables were checked against rendered pages, with 2 known residual errors.
+
+**Evaluation.** 3,780 inverse-problem cases (observe 20/40/70% of a bus's indications plus 0/3/10 distractors).
+- The right bus is top-1 in 95–100% of cases once 40% is observed.
+- With 2 observed alarms and 10 distractors, it is top-1 in 74% and top-3 in 95% (F1 score). TF-IDF wins only with few, clean observations.
+- The cases come from the same tables, so this measures separability, not flight performance. **Verified.**
+
+**Engines.**
+- Relate and Kuzu return identical ranked answers on every case, and a pure-Python scorer agrees with both.
+- Per query: Relate 3.4 / 9.2 ms (F1 / TF-IDF), Kuzu 1.8 / 4.0 ms.
+- Engine peak memory: Relate **60 MB**, Kuzu 687 MB. Master store: Relate 2.0 MB, Kuzu 13.4 MB.
+- A Python dict answers in 0.03 ms: at this size, an engine has to earn its place through provenance and ad-hoc or multi-hop questions, not speed. **Verified.**
+
+**Relate costs found.** Reading a relationship property costs about 0.6 µs per edge, and a redundant end-node label check about 0.5 µs per row. Hence a separate `INDICATES_IF` relationship type instead of a `conditional` flag. Fixed per-query overhead is 10 µs (Kuzu: 85 µs). **Verified.**
+
 ## 2026-12-05 · Docker cross-check + metrics audit, all re-run on AC power (supersedes the numbers in the entries below)
 Full audit in [02-metrics-audit.md](02-metrics-audit.md): 14 flaws found and fixed or documented, the checks that came out clean, and the Docker cross-check. The ones that changed numbers:
 - **The first runs were on battery** (15–23% charge), which made times ~1.5–2× slower. Engine ratios held because the runs were interleaved. Every result now records its power source and warns when it isn't AC. **Verified** (`pmset -g log`).

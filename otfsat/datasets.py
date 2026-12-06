@@ -49,6 +49,16 @@ DATASETS: dict[str, Dataset] = {d.name: d for d in [
         docs="https://celestrak.org/SOCRATES/socrates-format.php",
     ),
     Dataset(
+        name="shuttle-mal",
+        url="https://ibiblio.org/apollo/Shuttle/Space%20Shuttle%20Malfunction%20Procedures.pdf",
+        filename="JSC-48027-malfunction-procedures-rev-f.pdf",
+        min_interval=timedelta(days=365),  # a 2004 document; it won't change
+        terms="NASA JSC Flight Data File (JSC-48027, Generic Rev F, 2004). No copyright or distribution notice found "
+              "in the text; a US Government work is not subject to US copyright (17 USC 105). Hosted by the "
+              "ibiblio Virtual AGC archive. See docs/03-small-datasets.md.",
+        docs="docs/03-small-datasets.md",
+    ),
+    Dataset(
         name="esa-adb",
         url="",
         filename="",
