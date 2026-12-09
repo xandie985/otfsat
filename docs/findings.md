@@ -2,6 +2,27 @@
 
 Newest first. Each entry gives the date, what was found, the evidence, and whether it's **verified** or **unverified**.
 
+## 2026-12-09 · Review fixes; F1 vs coverage-first vs upstream explaining-away, measured
+**Parser.** A crew item "Possible" followed by "'S88 EVAP OUT T 1(2)'" was split in two:
+- On 7–261 both lines start at the column's base x.
+- Elsewhere "5 Possible" (note 5) was read as a one-word category heading.
+
+Both are fixed, and no bare "Possible" indication remains (INDICATES 1,453 → 1,452). `signal()` now folds CABIN into CAB, so "CABIN dP/dT" (MNB O15) and "CAB dP/dT" (MNB DA2) are one signal: 726 → 725 signals. **Verified.**
+
+**The CAB fold changed a demo answer, so three rankings were measured** on the 3,780-case sweep, with the pure-Python scorer that matches the engines:
+
+| Ranking | Top-1, all cases | 20%, clean | 20% + 10 unrelated alarms |
+|---|---|---|---|
+| F1 (current) | **0.927** | 0.864 | **0.729** |
+| F1.5 | 0.935 | 0.931 | 0.698 |
+| Coverage-first (hits, F1 tie-break) | n/a | **0.948** | 0.390 |
+| F1, then promote a stated upstream supplier that covers more alarms | 0.868 | 0.898 | 0.569 |
+
+- F3 also ranks MNB DA2 first in the `mnb-da2` demo, but it scores 0.906 overall.
+- **Conclusion:** coverage-weighted rankings win when every alarm is real and lose when unrelated alarms are present, because big tables (DA1–3, ~100 indications) soak up stray alarms.
+- **Decision:** F1 stays as the ranking. The copilot *shows* the upstream explanation without re-ranking: "MNB O15 loses power whenever MNB DA2 is lost (7–128), and MNB DA2 covers 5/5".
+- `mnb-da2` is kept as the hard case rather than swapped for an easier alarm set. **Verified.**
+
 ## 2026-12-09 · Bus order from what the book states: SUPPLIES, upstream chains, two-failure what-if
 **Overlaps are not order.** Inferring order from overlapping equipment lists fails in two ways:
 - **Too weak.** Even where the book states a link, the upstream table lists only part of the downstream one: MNA DA1 holds 57% of MNA FMC1's items, MNB DA2 holds 0% of MNB MMC1's.

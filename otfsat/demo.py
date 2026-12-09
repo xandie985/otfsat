@@ -24,7 +24,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "expect": "AC2",
     },
     "mnb-da2": {
-        "title": "Cabin pressure and life-support readings drop out",
+        "title": "Cabin pressure and life-support readings drop out (the hard case)",
         "alarms": ["cab dP/dT", "ppo2 snsr b,c", "o2/n2 flow sys 2", "h2o pump out press", "freon flow loop 2"],
         "expect": "MNB DA2",
     },
@@ -49,7 +49,8 @@ def run(alarms: list[str], master: Path = MASTER, k: int = 5) -> dict[str, Any]:
 
         resolved = timed("lookup", c.resolve, alarms)
         obs = sorted({r["match"]["signal"] for r in resolved if r["match"]})
-        ranked = timed("diagnose", c.diagnose, obs, k=k)
+        allranked = timed("diagnose", c.diagnose, obs, k=200)
+        ranked = allranked[:k]
         top = ranked[0]["bus"] if ranked else None
         cands = [r["bus"] for r in ranked[:3]]
         out = {
@@ -59,6 +60,15 @@ def run(alarms: list[str], master: Path = MASTER, k: int = 5) -> dict[str, Any]:
             "impact": timed("impact", c.impact, top) if top else {"equipment": [], "feeds": []},
             "upstream": timed("upstream", c.upstream, top) if top else [],
         }
+        # Explaining away: a stated supplier of the top candidate that covers more alarms explains them with one
+        # fault. Shown, not re-ranked: promoting it costs top-1 accuracy when unrelated alarms are mixed in
+        # (0.927 -> 0.868 over the 3,780-case sweep, docs/findings.md).
+        hits = {r["bus"]: r for r in allranked}
+        ups = {u["chain"][0]: u for u in out["upstream"]}
+        out["explained_by_upstream"] = sorted(
+            ({**hits[u], "page": ups[u]["pages"][0], "chain": ups[u]["chain"]} for u in ups
+             if u in hits and top and hits[u]["hit"] > hits[top]["hit"]),
+            key=lambda r: (-r["hit"], -r["score"], r["bus"]))
     out["timings_ms"] = steps | {"total": round((time.perf_counter() - t0) * 1000, 1)}
     return out
 
@@ -81,6 +91,15 @@ def render(r: dict[str, Any], title: str = "") -> str:
     for i, c in enumerate(r["candidates"], 1):
         L.append(f"   {i}. {c['bus']:14} SSR-{c['ssr']:5} covers {c['hit']}/{len(r['observed_signals'])} alarms, "
                  f"lists {c['total']:3}   score {c['score']:.3f}")
+    for u in r.get("explained_by_upstream", [])[:1]:
+        top0 = r["candidates"][0]
+        L.append(f"   But {top0['bus']} loses power whenever {u['bus']} is lost ({' -> '.join(u['chain'])}, "
+                 f"{_p(u['page'])}), and {u['bus']} covers {u['hit']}/{len(r['observed_signals'])}: if every alarm "
+                 f"is real, one {u['bus']} loss explains them all.")
+    cs = r["candidates"]
+    if len(cs) > 1 and cs[0]["hit"] > cs[1]["hit"] and cs[0]["score"] - cs[1]["score"] < 0.02:
+        L.append(f"   (close scores, but {cs[0]['bus']} covers {cs[0]['hit']} alarms and {cs[1]['bus']} {cs[1]['hit']}: "
+                 f"F1 also charges a table for the {cs[0]['total']} indications it lists. Step 4 settles it.)")
     if not r["candidates"]:
         L.append("   no bus loss lists these alarms")
         return "\n".join(L)
@@ -92,8 +111,8 @@ def render(r: dict[str, Any], title: str = "") -> str:
     L.append(f"\n3. Why {top}: the book's words for each alarm")
     for e in seen:
         L.append(f"   seen      {e['text'][:60]:60} {_p(e['page'])}")
-    L.append(f"   also predicted, not yet reported: {len(expected)} indications"
-             f" (+{len(cond)} conditional), e.g.")
+    L.append(f"   also predicted, not yet reported: {len(expected)} indication{'s' * (len(expected) != 1)}"
+             f" (+{len(cond)} conditional)" + (", e.g." if expected else ""))
     for e in expected[:3]:
         L.append(f"   expect    {e['text'][:60]:60} {_p(e['page'])}")
     ups = [u for u in r.get("upstream", []) if len(u["chain"]) == 2][:6]

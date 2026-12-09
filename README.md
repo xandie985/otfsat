@@ -82,7 +82,7 @@ What you'll see, trimmed:
    ...
 2. Bus losses that explain them (F1: alarms covered vs. alarms the table lists)
    1. AC2            SSR-120   covers 5/5 alarms, lists  38   score 0.233
-   2. AC2 B          SSR-122   covers 3/5 alarms, lists  23   score 0.214
+   2. AC2 B          SSR-122   covers 3/5 alarms, lists  22   score 0.222
 3. Why AC2: the book's words for each alarm
    seen      FC2 COOL PUMP ∆P tb – bp                                     p. 7–256
 4. What to check next: indications only one candidate predicts (seeing one confirms it)
@@ -161,6 +161,10 @@ The agent writes its own Cypher against the same file, including questions the C
 - With 40% or more of a table's indications observed, the right bus is ranked first in 95–100% of cases.
 - With 20% observed plus 10 unrelated alarms, it's 74%.
 - Relate, Kuzu and a pure-Python scorer give the same answers on every case.
+
+**The hard case is in the demo on purpose.** In `otfsat demo mnb-da2`, F1 ranks the small MNB O15 table (2 of 5 alarms) above MNB DA2 (5 of 5, but 103 indications). The copilot then flags the fix: the book states that MNB O15 loses power whenever MNB DA2 is lost, so one MNB DA2 loss explains every alarm.
+
+It flags rather than re-ranks, for a measured reason. Promoting such upstream buses, or switching to coverage-first or F-beta scores, raises top-1 accuracy when every alarm is real but lowers it when unrelated alarms are mixed in. Over the sweep, plain F1 scores 0.927 against 0.868 for upstream promotion ([`docs/findings.md`](docs/findings.md)).
 
 **Limits:**
 - **Some tables can't be told apart.** Three tables list the identical single indication, so no alarm separates them.

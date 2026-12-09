@@ -109,6 +109,8 @@ def is_wrap(prev: Line, ln: Line, crew: bool, in_group: bool = False) -> bool:
         return False
     if re.search(r"(/|–|,|&|\(|\b(and|or|via|to|for|of|with|from|by))$", prev.text):  # stops mid-phrase
         return True
+    if re.fullmatch(r"(?i)possible|possibly", prev.text):  # "Possible" / indented "'S88 EVAP OUT T 1(2)'"
+        return True
     if prev.text.count("(") > prev.text.count(")"):  # an unclosed bracket: "(ODM mtr 1 – mate" / "A, demate A)"
         return True
     if ln.text[:1].islower() or STATUS_START.match(ln.text) or re.match(r"^\d+,", ln.text):  # "lt – on", "1,2,3 Buses"
@@ -158,7 +160,8 @@ def items_from_lines(lines: list[Line], page: int, crew: bool, base: float | Non
             panel, category, prev = re.sub(r"\s+", "", text.strip("()")), None, None
             continue
         if crew and x <= base + 6 and (CATEGORY_RE.match(text) or (text.startswith("(") and text.endswith(")"))
-                                       or (SINGLE_HEADING.match(text) and x <= base + 4 and text != "NONE")):
+                                       or (SINGLE_HEADING.match(text) and x <= base + 4 and text != "NONE"
+                                           and not re.fullmatch(r"(?i)possible|possibly", text))):
             category, panel, prev = text.strip("()").strip(), None, None
             continue
         if not crew and text.startswith("(") and text.endswith(")") and x <= base + 1:
@@ -170,7 +173,8 @@ def items_from_lines(lines: list[Line], page: int, crew: bool, base: float | Non
                     qualifier = part.strip()
             continue
         indent = x - base
-        if indent <= 1.5:
+        hedge = prev is not None and re.fullmatch(r"(?i)possible|possibly", prev.text) and cur.top - prev.top <= LINE_GAP
+        if indent <= 1.5 and not hedge:  # "Possible" / "'S88 EVAP OUT T 1(2)'" at the same x is one item (7–261)
             level = "base"
         elif (prev is not None and (not refs or SHORT_WORD.match(text)) and x >= prev.x0 - 1.5
               and is_wrap(prev, cur, crew, in_group=group is not None)):
@@ -324,7 +328,7 @@ def supply_targets(text: str, src: str, bare_systems: bool = False) -> list[str]
     return list(dict.fromkeys(out))
 
 
-_CONDITION_RE = re.compile(r"^(If|When|During|After|Possible)\b[^:]*:\s*", re.I)
+_CONDITION_RE = re.compile(r"^(If|When|During|After)\b[^:]*:\s*|^Possible\s+", re.I)
 _QUOTES_RE = re.compile(r"[‘’'\"“”]")
 
 
@@ -335,6 +339,7 @@ def signal(text: str) -> str:
     s = re.split(r"\s+[–−-]\s+", s, maxsplit=1)[0].strip()
     s = re.sub(r"\s*[<>≤≥]\s*[\d.]+\s*\w*$", "", s)  # "AC2 ΦB AC volts < 90": the threshold is a reading too
     s = re.sub(r"\s+(ind|tb|lt)$", "", s, flags=re.I)
+    s = re.sub(r"\bCABIN\b", "CAB", s, flags=re.I)  # "CABIN dP/dT ind" (MNB O15) = "CAB dP/dT ind" (MNB DA2)
     s = re.sub(r"\s*,\s*", ",", s)  # "LDG GEAR L, NOSE" and "LDG GEAR L,NOSE" are one signal
     return re.sub(r"\s+", " ", s).strip().upper() or text.upper()
 
