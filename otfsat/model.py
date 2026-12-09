@@ -41,6 +41,8 @@ class GraphData:
     # Properties a label may carry later (e.g. overlay stubs) though no row has them yet. Schema-first engines
     # (Kuzu) need them declared up front; schemaless ones (Relate) ignore this.
     declared: dict[str, dict[str, type]] = field(default_factory=dict)
+    # Full-text indexes to create after loading: index name -> (label, [string properties]). Relate only for now.
+    fulltext: dict[str, tuple[str, list[str]]] = field(default_factory=dict)
 
     def add_nodes(self, label: str, key: str, rows: list[dict[str, Any]]) -> None:
         if self.keys.setdefault(label, key) != key:

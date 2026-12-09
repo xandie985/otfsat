@@ -87,6 +87,9 @@ class RelateSession:
             created_rels += n
             if n != len(b.rows):
                 missing[f"{b.src_label}-{b.type}->{b.dst_label}"] = len(b.rows) - n
+        for name, (label, props) in g.fulltext.items():  # BM25 word search over these properties (SEARCH clause)
+            on = ", ".join(f"n.{ident(k)}" for k in props)
+            self.db.execute(f"CREATE FULLTEXT INDEX {ident(name)} IF NOT EXISTS FOR (n:{ident(label)}) ON EACH [{on}]").consume()
         return {"nodes_created": created_nodes, "relationships_created": created_rels,
                 "relationships_missing_endpoint": missing}
 

@@ -1,15 +1,191 @@
-# on-the-fly-satellite
+# Shuttle FDIR copilot on Relate
 
-Using [Relate](https://relatedb.ai), Neo4j's embedded in-memory graph database, to improve satellite workflows. The idea is small graphs that are built, queried and thrown away on the fly, on board or in the ground segment.
+**Alarm flood → root-cause bus → what to check next → what's lost, with the NASA page for every claim.**
 
-Status: two scenarios, both on Relate and Kuzu.
+A 2 MB single-file [Relate](https://relatedb.ai) graph, parsed deterministically from NASA's flown Space Shuttle Malfunction Procedures. An operator, or an AI agent over Relate's MCP server, queries it read-only.
 
-- **SSA:** real CelesTrak data (catalogue plus one week of conjunctions), with a side-by-side comparison and an open-cost experiment.
-- **Fault isolation (Direction A):** a fault graph parsed from NASA's Shuttle bus-loss tables, which answers "which bus loss explains these alarms?".
+## Use case
 
-Results are in [`docs/findings.md`](docs/findings.md).
+When a power bus fails on a spacecraft, dozens of alarms and readings change at once, across cooling, hydraulics, fuel cells and life support. The crew and flight controllers have to work out three things:
 
-## Docs
+1. **Which single bus loss explains what they see.** The candidates are often a whole bus (`AC2`) against one of its phases (`AC2 B`).
+2. **What to check next** to tell the candidates apart.
+3. **What equipment that loss has taken away**, and which other buses lost one of their supplies.
+
+NASA's answer was paper: the *Bus Loss* tables in the Shuttle Malfunction Procedures (JSC-48027, Rev F, 2004). There are 120 tables, one per bus at one location. Each lists *all* the equipment lost and the crew indications that loss produces (book, page 7-92). People use them by flipping pages and matching by eye.
+
+That book is a graph, and the relationships that matter are these:
+
+- **Bus → indications.** What the crew would see.
+- **Bus → equipment.** What is lost.
+- **Bus → bus.** Which buses supply which.
+- **Indication → signal.** The same measurement worded differently on different tables: "HYD QTY 2 ind – 0%" and "HYD QTY 2 – 0%".
+
+Diagnosis follows those relationships backwards, from the alarms to the bus. Checking means comparing the relationships of rival candidates. Every relationship keeps the page it came from, so any answer can be checked against NASA's text.
+
+**Who benefits:**
+- Operators and FDIR (fault detection, isolation and recovery) engineers, who want a fast, explainable first answer.
+- Agents, which need grounded facts with citations rather than recall.
+- Anyone building ground-segment tools on legacy procedure books.
+
+## How it uses Relate
+
+- **Mode: single file.** The store is `data/graphs/fdir-master.rl`, 2.2 MB, committed in this repository.
+- **Why a single file:**
+  - **One artifact.** The graph is one file you can checksum, ship to a console or a flight laptop, and open **read-only** from Python, the Relate CLI or the MCP server.
+  - **Verified untouched.** Its SHA-256 is in `fdir-master.rl.manifest.json`. The tests check that it is unchanged after every read.
+  - **Disposable copies.** For experiments, `otfsat.store.task_copy()` makes a throw-away copy per incident and verifies the master before and after. That "immutable master + disposable copy" pattern is the project's thesis.
+- **What the graph models:**
+
+  ```
+  (:Bus {name, ssr})-[:POWERS {page_label, source_page, panel?}]->(:Equipment {name})
+  (:Bus)-[:INDICATES {page_label, source_page}]->(:Indication {text})
+  (:Bus)-[:INDICATES_IF {condition, page_label}]->(:Indication)      only if a switch/mode condition holds
+  (:Bus)-[:FEEDS {page_label}]->(:Bus)                               one of the target bus's supplies
+  (:Indication)-[:OF_SIGNAL]->(:Signal {name})                       one measurement, however each table words it
+  ```
+
+  - **Size:** 3,493 nodes and 6,003 relationships.
+  - **Indexes:** full-text indexes on `Signal.name`, `Indication.text` and `Equipment.name`, plus key constraints.
+
+**Relate capabilities used:**
+
+| Capability | Where |
+|---|---|
+| Embedded Python (`relate-db`), single-file store, `read_only=True`, `statement_timeout` | [`otfsat/copilot.py`](otfsat/copilot.py), every query |
+| Full-text index + `SEARCH` clause (BM25) | Typed alarm text → signals (`signal_fts`); built in [`relate_backend.py`](otfsat/backends/relate_backend.py) |
+| Multi-hop Cypher with `COUNT {}` subqueries, `UNWIND`, variable relationship types | Diagnose (Signal ← Indication ← Bus → Indication → Signal), differential, impact ([`copilot.py`](otfsat/copilot.py)) |
+| MCP server (`relate serve --mcp stdio --read-only`) | [`.mcp.json`](.mcp.json): an agent gets `read_cypher` + `get_schema`; writes are rejected |
+| Relate CLI (envelope JSON, table, `--param`) | Query the store with no Python ([below](#query-it-with-the-relate-cli)) |
+| `relate.viz` → neo4j-viz | `otfsat demo --html`: the diagnosis as an interactive graph page |
+| Key constraints, batched `UNWIND` loads | [`relate_backend.py`](otfsat/backends/relate_backend.py) |
+
+## Setup and run
+
+You need Python 3.11+. No API keys and no network are needed after the install.
+
+```bash
+git clone <this repo> && cd on-the-fly-satellite
+python3 -m venv .venv && .venv/bin/pip install -e ".[viz]"     # or: uv venv && uv pip install -e ".[viz]"
+.venv/bin/otfsat demo                                          # three scenarios, ~0.5 s, offline
+```
+
+What you'll see, trimmed:
+
+```
+[ac2] Cooling, hydraulic and fuel-cell alarms at once
+1. What the operator typed -> signals in the procedures (full-text index, BM25)
+   'fc2 cool pump dp'           -> FC2 COOL PUMP ∆P   (next: FC1 COOL PUMP ∆P)
+   ...
+2. Bus losses that explain them (F1: alarms covered vs. alarms the table lists)
+   1. AC2            SSR-120   covers 5/5 alarms, lists  38   score 0.233
+   2. AC2 B          SSR-122   covers 3/5 alarms, lists  23   score 0.214
+3. Why AC2: the book's words for each alarm
+   seen      FC2 COOL PUMP ∆P tb – bp                                     p. 7–256
+4. What to check next: indications only one candidate predicts (seeing one confirms it)
+   AC2 B:
+      AC2 ΦB AC VOLTS                                          p. 7–261
+5. If it is AC2: 66 equipment items lost
+   lost      AV Bay 1 Fan B                                               p. 7–255
+   Relate, read-only single file: lookup 1.3 ms, diagnose 5.8 ms, explain 0.3 ms, differential 0.7 ms, impact 0.3 ms
+```
+
+**More:**
+
+```bash
+.venv/bin/otfsat demo --alarm "hyd qty 2" --alarm "freon flow loop 2"   # your own alarms, as you'd type them
+.venv/bin/otfsat demo ac2 --html diagnosis.html                         # open diagnosis.html in a browser
+.venv/bin/otfsat demo one-alarm --json                                  # machine-readable
+.venv/bin/python -m pytest -q tests/test_demo.py                        # the judge path, as tests
+```
+
+### Query it with the Relate CLI
+
+```bash
+curl -sSfL https://relatedb.ai/install.sh | bash     # checks the release signature; installs to ~/.local/bin
+relate --database data/graphs/fdir-master.rl --read-only --param 'q=fc2 cool pump' \
+  "MATCH (s:Signal) SEARCH s IN (FULLTEXT INDEX signal_fts FOR \$q LIMIT 3) SCORE AS score
+   MATCH (s)<-[:OF_SIGNAL]-(:Indication)<-[r:INDICATES]-(b:Bus)
+   RETURN s.name AS signal, b.name AS bus, r.page_label AS page ORDER BY score DESC, bus"
+```
+
+### Ask an agent (MCP)
+
+With the Relate CLI on your `PATH`, open this folder in Claude Code (or any MCP client) and approve the project's `shuttle-fdir` server from [`.mcp.json`](.mcp.json). The server is read-only.
+
+[`AGENTS.md`](AGENTS.md) gives the agent the schema, five query templates and the rule to cite `page_label`. Try:
+
+> HYD QTY 2 reads 0%, the FC2 coolant pump ΔP talkback is barberpole and freon flow loop 2 is low. Which bus loss is it, what should I check to be sure, and what have we lost? Cite pages.
+
+> Which equipment appears under both the AC1 and AC2 bus-loss tables?
+
+The agent writes its own Cypher against the same file, including questions the CLI has no command for.
+
+## Where the data lives
+
+- **`data/graphs/fdir-master.rl`:** the Relate store, single file, read-only in use. It comes with `fdir-master.rl.manifest.json`:
+  - SHA-256
+  - node and relationship counts
+  - Relate version (1.6.0)
+  - parser statistics
+- **Source:** NASA JSC-48027 Shuttle Malfunction Procedures, Generic Rev F (2004), a US Government work. To rebuild the store from the PDF:
+
+  ```bash
+  otfsat fetch shuttle-mal
+  .venv/bin/pip install -e ".[docs]"
+  otfsat --backend relate fdir build --force
+  ```
+
+  The PDF is 4.9 MB and the parse takes about 16 s. The parser is deterministic: word positions plus layout rules, no LLM.
+- **Parser quality:** 99.3–99.9% of edges agree with an independent text extraction. Known errors are listed in [`docs/04-fdir-prototype.md`](docs/04-fdir-prototype.md).
+
+## How well does it diagnose?
+
+[`docs/04`](docs/04-fdir-prototype.md) reports an evaluation over the 100 tables with unconditional indications: 3,780 simulated alarm sets with missing alarms and distractors.
+
+- With 40% or more of a table's indications observed, the right bus is ranked first in 95–100% of cases.
+- With 20% observed plus 10 unrelated alarms, it's 74%.
+- Relate, Kuzu and a pure-Python scorer give the same answers on every case.
+
+**Limits:**
+- **Some tables can't be told apart.** Three tables list the identical single indication, so no alarm separates them.
+- **Conditional indications aren't scored**, because they depend on switch positions the graph doesn't know.
+- **Bus order isn't modelled.** The upstream/downstream order along a main bus is not in the graph yet ([`docs/05`](docs/05-hackathon-plan.md)).
+
+## Engine notes
+
+The same graph was built in Relate and Kuzu 0.11.3 and measured under Docker and cgroups ([`docs/02`](docs/02-metrics-audit.md), [`docs/findings.md`](docs/findings.md)).
+
+| | Relate | Kuzu |
+|---|---|---|
+| Engine memory | 60 MB | 687 MB |
+| Store size (before the full-text indexes and Signal nodes) | 2.0 MB | 13.4 MB |
+| Median query time (Python dict: 0.03 ms) | ~3 ms | ~2 ms |
+
+At these sizes the case for a graph database isn't query speed. It's a small, inspectable, single-file artifact that people, scripts and agents can all query, including with questions nobody coded in advance, and where every answer carries its provenance.
+
+There is also a second, earlier scenario on real CelesTrak data (satellite catalogue + conjunctions); it is described below.
+
+## Tools and AI disclosure
+
+- **Relate** 1.6.0 (`relate-db` and the CLI).
+- **Third-party:**
+  - pdfplumber and pypdf (parsing)
+  - neo4j-viz (graph page)
+  - Kuzu (comparison only)
+  - httpx, psutil, pytest
+- **AI:** developed with Claude Code (Anthropic) as a pair programmer: code, tests, docs and the data checks. Every parser rule was checked against the PDF pages, and every number here comes from a run recorded in `docs/`.
+- The project uses no LLM at run time. The MCP section uses *your* agent, if you want to try it.
+- **Earlier work:** dataset research reused from my earlier RelateLens notes. All code here was written from 5 Dec 2026.
+- **License:** Apache-2.0 ([`LICENSE`](LICENSE)).
+
+---
+
+## Research and engine work (details)
+
+The project began as "on-the-fly satellite graphs": small graphs built, queried and thrown away per task, on board or in the ground segment. That work is kept below.
+
+### Docs
 
 - [`docs/00-baseline.md`](docs/00-baseline.md): what Relate is and isn't, design rules, reusable assets, open questions.
 - [`docs/01-brainstorm.md`](docs/01-brainstorm.md): project directions scored against Relate's strengths, with a recommendation.
@@ -18,14 +194,14 @@ Results are in [`docs/findings.md`](docs/findings.md).
 - [`docs/03-small-datasets.md`](docs/03-small-datasets.md): small, graph-shaped public datasets (and agency licences); why the Shuttle Malfunction Procedures.
 - [`docs/04-fdir-prototype.md`](docs/04-fdir-prototype.md): the bus-loss parser, its quality checks, the root-cause evaluation and engine costs.
 
-## Setup
+### Development setup
 
 ```bash
 uv venv --python 3.12 && uv pip install -e ".[dev]"     # dev includes Kuzu + pyarrow
 .venv/bin/python -m pytest -q
 ```
 
-## Workflow
+### Workflow
 
 ```bash
 otfsat datasets                    # what's registered, where it comes from, its terms, what's downloaded
@@ -46,7 +222,7 @@ otfsat --backend relate fdir build # bus-loss tables -> data/graphs/fdir-master.
 otfsat fdir eval                   # alarms -> root-cause bus on both engines: top-1/top-3 sweep, latency, memory
 ```
 
-### Docker (resource usage under limits)
+#### Docker (resource usage under limits)
 
 ```bash
 docker/run.sh                       # 4 CPUs, 4 GB, swap off; one container per engine
@@ -59,7 +235,7 @@ Every result records the power source; `compare` and `opencost` warn when a lapt
 
 `fetch` won't download again before the source's update interval has passed, and it stops on any non-200 response, as CelesTrak's usage policy asks.
 
-## Layout
+### Layout
 
 | Path | Role |
 |---|---|
@@ -75,7 +251,7 @@ Every result records the power source; `compare` and `opencost` warn when a lapt
 | `otfsat/cgmon.py` | cgroup v2 monitor for containers, and per-phase slicing of its samples |
 | `docker/` | Pinned image (`requirements.lock`) and `run.sh` |
 
-## Graph (SSA scenario)
+### Graph (SSA scenario)
 
 ```
 (:Object)-[:LAUNCHED_ON]->(:Launch)-[:FROM_SITE]->(:LaunchSite)
@@ -85,15 +261,5 @@ Every result records the power source; `compare` and `opencost` warn when a lapt
 (:Object)-[:CLOSE_APPROACH {tca, min_range_km, max_prob, ...}]->(:Object)   overlay, task copy only
 ```
 
-## Graph (fault isolation, Shuttle bus-loss tables)
 
-```
-(:Bus {name, ssr})-[:POWERS]->(:Equipment)
-(:Bus)-[:INDICATES]->(:Indication)          unconditional crew indications
-(:Bus)-[:INDICATES_IF {condition}]->(:Indication)
-(:Bus)-[:FEEDS]->(:Bus)                     "MNA pwr to ESS2CA"; fed buses have redundant supplies
-```
 
-Every edge carries `source_page` and `page_label`, the book's own page number.
-
-Earlier work: the Relate hackathon project RelateLens at `~/Documents/hackathon/relate-hackathon/relatelens`.

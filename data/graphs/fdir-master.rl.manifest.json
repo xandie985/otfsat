@@ -1,0 +1,57 @@
+{
+  "path": "fdir-master.rl",
+  "backend": "relate",
+  "backend_version": "1.6.0",
+  "built_utc": "2026-12-09T19:39:25+00:00",
+  "build_seconds": 0.143,
+  "bytes": 2228224,
+  "sha256": "be160ad7695756fba56861d81046ce40d6d4a61e9c051e46403fd3e66d18f62c",
+  "input": {
+    "nodes": {
+      "Bus": 128,
+      "Equipment": 1695,
+      "Indication": 938,
+      "Signal": 732
+    },
+    "relationships": {
+      "Bus-INDICATES_IF->Indication": 369,
+      "Bus-POWERS->Equipment": 3183,
+      "Bus-INDICATES->Indication": 1453,
+      "Bus-FEEDS->Bus": 60,
+      "Indication-OF_SIGNAL->Signal": 938
+    }
+  },
+  "loaded": {
+    "nodes_created": 3493,
+    "relationships_created": 6003,
+    "relationships_missing_endpoint": {}
+  },
+  "notes": {
+    "pages": 184,
+    "stray_note_refs": 320,
+    "duplicate_edges": 25,
+    "words_near_notes_column": 3,
+    "tables": 215,
+    "wraps": 1876,
+    "siblings": 124,
+    "children": 32,
+    "none_indications": 11,
+    "signals": 732,
+    "buses_with_ssr": 120,
+    "feeds_targets_without_ssr": 8
+  },
+  "input_sha256": "69f5495bea865a00c69851ad3b92eb47f7cf84bdffaca987b9ce21e0cd884a76",
+  "parse_seconds": 15.89,
+  "t_start": 1796845149.0713222,
+  "t_end": 1796845165.122852,
+  "wall_s": 16.051,
+  "cpu_s": 15.982,
+  "cores": 1.0,
+  "memory": {
+    "python_mb": 28.7,
+    "peak_mb": 133.0,
+    "engine_peak_mb": 32.9,
+    "parse_mb": 71.4,
+    "import_mb": 2.1
+  }
+}

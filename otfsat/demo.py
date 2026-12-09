@@ -1,0 +1,169 @@
+"""`otfsat demo`: an alarm flood -> root-cause bus -> what to check next -> what's lost, on the committed store.
+
+Runs offline on data/graphs/fdir-master.rl (read-only, single file, in the repository). No PDF, no network.
+Every fact printed carries the book page it comes from ("p. 7–255").
+"""
+from __future__ import annotations
+
+import json
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from .copilot import Copilot
+
+MASTER = Path(__file__).resolve().parent.parent / "data" / "graphs" / "fdir-master.rl"
+
+# Alarm sets as an operator would type them: lower case, abbreviated, no units. Each was chosen from one bus
+# table's indications and is checked by tests/test_demo.py; the scenario never tells the copilot the answer.
+SCENARIOS: dict[str, dict[str, Any]] = {
+    "ac2": {
+        "title": "Cooling, hydraulic and fuel-cell alarms at once",
+        "alarms": ["freon flow loop 2", "hyd qty 2", "fc2 cool pump dp", "imu fan dp", "air temp av bay 3"],
+        "expect": "AC2",
+    },
+    "mnb-da2": {
+        "title": "Cabin pressure and life-support readings drop out",
+        "alarms": ["cab dP/dT", "ppo2 snsr b,c", "o2/n2 flow sys 2", "h2o pump out press", "freon flow loop 2"],
+        "expect": "MNB DA2",
+    },
+    "one-alarm": {
+        "title": "A single alarm: which bus, and what should the crew check next?",
+        "alarms": ["pl bay doors"],
+        "expect": None,
+    },
+}
+
+
+def run(alarms: list[str], master: Path = MASTER, k: int = 5) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    with Copilot(master) as c:
+        steps: dict[str, float] = {}
+
+        def timed(name, fn, *a, **kw):
+            t = time.perf_counter()
+            out = fn(*a, **kw)
+            steps[name] = round((time.perf_counter() - t) * 1000, 2)
+            return out
+
+        resolved = timed("lookup", c.resolve, alarms)
+        obs = sorted({r["match"]["signal"] for r in resolved if r["match"]})
+        ranked = timed("diagnose", c.diagnose, obs, k=k)
+        top = ranked[0]["bus"] if ranked else None
+        cands = [r["bus"] for r in ranked[:3]]
+        out = {
+            "alarms": resolved, "observed_signals": obs, "candidates": ranked,
+            "explain": timed("explain", c.explain, top, obs) if top else [],
+            "check_next": timed("differential", c.differential, cands, obs) if len(cands) > 1 else [],
+            "impact": timed("impact", c.impact, top) if top else {"equipment": [], "feeds": []},
+        }
+    out["timings_ms"] = steps | {"total": round((time.perf_counter() - t0) * 1000, 1)}
+    return out
+
+
+def _p(page: str | None) -> str:
+    return f"p. {page}" if page else ""
+
+
+def render(r: dict[str, Any], title: str = "") -> str:
+    L: list[str] = []
+    if title:
+        L += [title, "=" * len(title)]
+    L.append("\n1. What the operator typed -> signals in the procedures (full-text index, BM25)")
+    for a in r["alarms"]:
+        m = a["match"]
+        L.append(f"   {a['typed']!r:28} -> {m['signal'] if m else '(no match)'}"
+                 + (f"   (next: {a['next']['signal']})" if a["next"] else ""))
+
+    L.append("\n2. Bus losses that explain them (F1: alarms covered vs. alarms the table lists)")
+    for i, c in enumerate(r["candidates"], 1):
+        L.append(f"   {i}. {c['bus']:14} SSR-{c['ssr']:5} covers {c['hit']}/{len(r['observed_signals'])} alarms, "
+                 f"lists {c['total']:3}   score {c['score']:.3f}")
+    if not r["candidates"]:
+        L.append("   no bus loss lists these alarms")
+        return "\n".join(L)
+    top = r["candidates"][0]["bus"]
+
+    seen = [e for e in r["explain"] if e["seen"]]
+    expected = [e for e in r["explain"] if not e["seen"] and e["rel"] == "INDICATES"]
+    cond = [e for e in r["explain"] if not e["seen"] and e["rel"] == "INDICATES_IF"]
+    L.append(f"\n3. Why {top}: the book's words for each alarm")
+    for e in seen:
+        L.append(f"   seen      {e['text'][:60]:60} {_p(e['page'])}")
+    L.append(f"   also predicted, not yet reported: {len(expected)} indications"
+             f" (+{len(cond)} conditional), e.g.")
+    for e in expected[:3]:
+        L.append(f"   expect    {e['text'][:60]:60} {_p(e['page'])}")
+
+    if r["check_next"]:
+        L.append("\n4. What to check next: indications only one candidate predicts (seeing one confirms it)")
+        for d in r["check_next"]:
+            L.append(f"   {d['bus']}:" + ("" if d["checks"] else " nothing the others don't also predict"))
+            for ch in d["checks"]:
+                L.append(f"      {ch['signal'][:56]:56} {', '.join(_p(p) for p in ch['pages'])}")
+
+    imp = r["impact"]
+    L.append(f"\n5. If it is {top}: {len(imp['equipment'])} equipment items lost")
+    by_panel = Counter(e["panel"] for e in imp["equipment"] if e["panel"])
+    if by_panel:
+        L.append("   on panels: " + ", ".join(f"{p} ({n})" for p, n in by_panel.most_common(6)))
+    for e in imp["equipment"][:4]:
+        L.append(f"   lost      {e['equipment'][:60]:60} {_p(e['page'])}")
+    for f in imp["feeds"]:
+        rest = ", ".join(f["other_supplies"]) or "none listed"
+        L.append(f"   {f['target']:10} loses this supply; still fed by: {rest}  {_p(f['page'])}")
+
+    t = r["timings_ms"]
+    L.append("\n" + "   Relate, read-only single file: " + ", ".join(f"{k} {v} ms" for k, v in t.items()))
+    return "\n".join(L)
+
+
+def html(alarms_result: dict[str, Any], path: Path, master: Path = MASTER) -> Path:
+    """The diagnosis as an interactive graph page (relate.viz -> neo4j-viz): observed signals, the indications
+    each top candidate's table words them as, the candidates, and what the top one powers and feeds."""
+    from relate.viz import to_visualization_graph
+
+    cands = [c["bus"] for c in alarms_result["candidates"][:3]]
+    obs = alarms_result["observed_signals"]
+    with Copilot(master) as c:
+        res = c.db.execute("""
+            UNWIND $cands AS name
+            MATCH (b:Bus {name: name})
+            OPTIONAL MATCH seen = (b)-[:INDICATES]->(:Indication)-[:OF_SIGNAL]->(s:Signal) WHERE s.name IN $obs
+            WITH b, collect(seen) AS seen
+            OPTIONAL MATCH feeds = (b)-[:FEEDS]->(:Bus) WHERE b.name = $top
+            WITH b, seen, collect(feeds) AS feeds
+            OPTIONAL MATCH lost = (b)-[:POWERS]->(:Equipment) WHERE b.name = $top
+            WITH b, seen, feeds, collect(lost)[..$max_lost] AS lost
+            RETURN b, seen, feeds, lost""", {"cands": cands, "obs": obs, "top": cands[0], "max_lost": 15})
+        vg = to_visualization_graph(res, node_caption={"Indication": "text", "Equipment": "name"})
+    page = vg.render(height="760px", fit=True).data
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(page)
+    return path
+
+
+def main(scenario: str | None, alarms: list[str] | None, as_json: bool, html_path: str | None,
+         master: Path = MASTER) -> int:
+    if not master.exists():
+        raise SystemExit(f"store not found: {master}")
+    if alarms:
+        todo = [("custom", {"title": "Your alarms", "alarms": alarms})]
+    elif scenario:
+        todo = [(scenario, SCENARIOS[scenario])]
+    else:
+        todo = list(SCENARIOS.items())
+    results = {}
+    for name, s in todo:
+        r = run(s["alarms"], master)
+        results[name] = r
+        if not as_json:
+            print(render(r, f"[{name}] {s['title']}"), end="\n\n")
+        if html_path:
+            p = Path(html_path)
+            p = p if len(todo) == 1 else p.with_name(f"{p.stem}-{name}{p.suffix or '.html'}")
+            print(f"graph page: {html(r, p, master)}")
+    if as_json:
+        print(json.dumps(results, indent=2, ensure_ascii=False))
+    return 0

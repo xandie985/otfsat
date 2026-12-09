@@ -209,6 +209,12 @@ def cmd_fdir(a) -> int:
     return 0 if all(v == 1 for v in agree) and not any(e["n_errors"] for e in r["engines"].values()) else 1
 
 
+def cmd_demo(a) -> int:
+    from . import demo
+
+    return demo.main(a.scenario, a.alarm, a.json, a.html, Path(a.store) if a.store else demo.MASTER)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="otfsat", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--backend", default="relate", help="relate, kuzu or kuzu:<threads>")
@@ -263,6 +269,14 @@ def main(argv: list[str] | None = None) -> int:
         if name == "query":
             p.add_argument("cypher")
             p.add_argument("--limit", type=int, default=20)
+
+    p = sub.add_parser("demo", help="alarms -> root-cause bus -> next check -> equipment lost, on the committed store")
+    p.add_argument("scenario", nargs="?", choices=["ac2", "mnb-da2", "one-alarm"], help="default: all three")
+    p.add_argument("--alarm", action="append", help="your own alarm text (repeatable), e.g. --alarm 'hyd qty 2'")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.add_argument("--html", metavar="PATH", help="also write the diagnosis graph as an HTML page (needs [viz])")
+    p.add_argument("--store", help="fault-graph store (default data/graphs/fdir-master.rl)")
+    p.set_defaults(fn=cmd_demo)
 
     p = sub.add_parser("fdir", help="alarm -> root cause on the Shuttle bus-loss graph (docs/04-fdir-prototype.md)")
     p.add_argument("action", choices=["build", "eval"])

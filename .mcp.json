@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "shuttle-fdir": {
+      "command": "relate",
+      "args": ["serve", "--mcp", "stdio", "--database", "data/graphs/fdir-master.rl", "--read-only"]
+    }
+  }
+}

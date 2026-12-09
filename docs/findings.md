@@ -2,6 +2,30 @@
 
 Newest first. Each entry gives the date, what was found, the evidence, and whether it's **verified** or **unverified**.
 
+## 2026-12-09 · Copilot on Relate 1.6.0: full-text alarm lookup, Signal nodes, MCP, committed store
+Plan and rubric in [05-hackathon-plan.md](05-hackathon-plan.md).
+
+**Signals.** The book words one measurement differently on different tables:
+- "HYD QTY 2 ind – 0%" on the AC2 table, "HYD QTY 2 – 0%" on another
+- "If IMU Fan A ON: 'S66 IMU FAN DP'"
+
+`signal()` in the loader strips the condition prefix, quotes, the reading after " – " and trailing ind/tb/lt. It joins 938 indications into 732 `(:Signal)` nodes via `OF_SIGNAL`. Diagnosis by signal ranks AC2 first with all 5 typed alarms covered; by indication text it covered fewer, because the typed alarm matched another table's wording. **Verified** (tests/test_demo.py).
+
+**Full-text.** `CREATE FULLTEXT INDEX` and `SEARCH ... SCORE AS` work in relate-db 1.6.0, the CLI and over MCP. Operator text such as "fc2 cool pump dp" or "cab dP/dT" maps to the right signal in every demo scenario. Input is reduced to words first, so "(", ":" and "/" can't break the query parser. **Verified.**
+
+**Relate pitfall: index names share one namespace with constraint indexes.**
+- The key constraint on `Signal.name` creates a RANGE index named `signal_name`.
+- `CREATE FULLTEXT INDEX signal_name IF NOT EXISTS ...` then silently does nothing, because a different index with that name exists.
+- The `SEARCH` fails later with `WrongIndexType: signal_name`.
+- Fix: suffix full-text indexes `_fts`. Worth reporting upstream: `IF NOT EXISTS` could check the index kind. **Verified** (1.6.0).
+
+**Store and surfaces.**
+- The master was rebuilt on 1.6.0: 3,493 nodes, 6,003 relationships, 2.2 MB.
+- A 1.5.0-built store also opened read-only under the 1.6.0 CLI.
+- Read-only opens from Python, the CLI and MCP leave the file's SHA-256 unchanged.
+- `relate serve --mcp stdio --read-only` exposes `read_cypher` and `get_schema`; a `CREATE` is rejected ("Only MATCH queries are allowed").
+- `otfsat demo` runs three scenarios in ~0.45 s wall time, 12–33 ms of it in Relate. **Verified.**
+
 ## 2026-12-05 · Direction A prototype: Shuttle bus-loss graph, alarm → root cause on Relate and Kuzu
 Full write-up in [04-fdir-prototype.md](04-fdir-prototype.md).
 

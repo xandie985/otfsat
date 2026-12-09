@@ -13,6 +13,7 @@ crew indications for each bus loss". So the graph's edges come from NASA's table
     (:Bus)-[:INDICATES {text, panel, category}]->(:Indication {key, text})
     (:Bus)-[:INDICATES_IF {text, condition, panel, category}]->(:Indication)   "If ...:", "During ...:", "When ...:"
     (:Bus)-[:FEEDS {text}]->(:Bus)      from "MNA pwr to ESS2CA"-style equipment items
+    (:Indication)-[:OF_SIGNAL]->(:Signal {name})   the measurement, however each table words it (see signal())
 
 `key` is the item's text normalised (case, dashes, spacing), so the same indication on two tables is one node.
 Conditional indications get their own relationship type rather than a flag: Relate reads a relationship property
@@ -290,6 +291,21 @@ def _page_tables(p: Any, i: int) -> list[dict[str, Any]]:
     return tables
 
 
+_CONDITION_RE = re.compile(r"^(If|When|During|After|Possible)\b[^:]*:\s*", re.I)
+_QUOTES_RE = re.compile(r"[‘’'\"“”]")
+
+
+def signal(text: str) -> str:
+    """The measurement an indication is about: no condition prefix, no quotes, nothing after ' – ' (the reading),
+    no trailing 'ind'/'tb'/'lt'; upper case. "If IMU Fan A ON: 'S66 IMU FAN DP'" -> "S66 IMU FAN DP"."""
+    s = _QUOTES_RE.sub("", _CONDITION_RE.sub("", text))
+    s = re.split(r"\s+[–−-]\s+", s, maxsplit=1)[0].strip()
+    s = re.sub(r"\s*[<>≤≥]\s*[\d.]+\s*\w*$", "", s)  # "AC2 ΦB AC volts < 90": the threshold is a reading too
+    s = re.sub(r"\s+(ind|tb|lt)$", "", s, flags=re.I)
+    s = re.sub(r"\s*,\s*", ",", s)  # "LDG GEAR L, NOSE" and "LDG GEAR L,NOSE" are one signal
+    return re.sub(r"\s+", " ", s).strip().upper() or text.upper()
+
+
 def build(pages: list[dict[str, Any]]) -> GraphData:
     """Bus-loss pages -> GraphData. Pure (no PDF access), so tests can feed it synthetic pages."""
     g = GraphData()
@@ -356,9 +372,20 @@ def build(pages: list[dict[str, Any]]) -> GraphData:
     g.add_nodes("Bus", "name", list(buses.values()))
     g.add_nodes("Equipment", "key", [{"key": k, "name": v} for k, v in sorted(equipment.items())])
     g.add_nodes("Indication", "key", [{"key": k, "text": v} for k, v in sorted(indications.items())])
+    # The book writes one measurement differently on different tables ("HYD QTY 2 ind – 0%" / "HYD QTY 2 – 0%",
+    # "If IMU Fan A ON: 'S66 IMU FAN DP'"). A Signal node joins them, so a typed alarm matches every table's wording.
+    of_signal, signals = g.rel_batch("OF_SIGNAL", "Indication", "Signal"), set()
+    for k, v in indications.items():
+        signals.add(sg := signal(v))
+        of_signal.add(k, sg)
+    g.add_nodes("Signal", "name", [{"name": sg} for sg in sorted(signals)])
+    stats["signals"] = len(signals)
     g.declare("Bus", ssr=str, has_ssr=bool, first_page=int, pages=int)
     stats["buses_with_ssr"] = sum(1 for b in buses.values() if b["has_ssr"])
     stats["feeds_targets_without_ssr"] = sum(1 for b in buses.values() if not b["has_ssr"])
+    # Operators type alarms tersely and inconsistently ("fc2 cool pump"); full-text indexes map words to nodes.
+    g.fulltext = {"signal_fts": ("Signal", ["name"]), "indication_fts": ("Indication", ["text"]),
+                  "equipment_fts": ("Equipment", ["name"])}
     g.notes = stats
     return g
 

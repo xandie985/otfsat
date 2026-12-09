@@ -2,5 +2,11 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-data/
+# Data is downloaded or rebuilt, except the fault-graph store judges and agents open (README).
+data/*
+!data/graphs/
+data/graphs/*
+!data/graphs/fdir-master.rl
+!data/graphs/fdir-master.rl.manifest.json
+.claude/
 results/
