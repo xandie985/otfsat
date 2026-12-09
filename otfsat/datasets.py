@@ -55,8 +55,8 @@ DATASETS: dict[str, Dataset] = {d.name: d for d in [
         min_interval=timedelta(days=365),  # a 2004 document; it won't change
         terms="NASA JSC Flight Data File (JSC-48027, Generic Rev F, 2004). No copyright or distribution notice found "
               "in the text; a US Government work is not subject to US copyright (17 USC 105). Hosted by the "
-              "ibiblio Virtual AGC archive. See docs/03-small-datasets.md.",
-        docs="docs/03-small-datasets.md",
+              "ibiblio Virtual AGC archive. Rights: see README, Where the data lives.",
+        docs="docs/04-fdir-prototype.md",
     ),
     Dataset(
         name="esa-adb",

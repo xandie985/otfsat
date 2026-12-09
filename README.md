@@ -168,7 +168,9 @@ The agent writes its own Cypher against the same file, including questions the C
   - node and relationship counts
   - Relate version (1.6.0)
   - parser statistics
-- **Source:** NASA JSC-48027 Shuttle Malfunction Procedures, Generic Rev F (2004), a US Government work. To rebuild the store from the PDF:
+- **Source:** NASA JSC, Flight Data File, *Malfunction Procedures*, JSC-48027, Generic Rev F (9 Feb 2004): 917 pages, 4.9 MB PDF, hosted on ibiblio's Apollo/Shuttle archive.
+- **Rights:** authored by NASA JSC (Mission Operations Directorate), with no copyright, export-control or distribution notice on any page, so it is probably public domain as a US Government work (17 USC 105). Whether a contractor helped prepare it is unconfirmed. The PDF isn't in this repository; `otfsat fetch` downloads it.
+- **To rebuild the store from the PDF:**
 
   ```bash
   otfsat fetch shuttle-mal
@@ -237,4 +239,4 @@ There is also a second, earlier scenario on real CelesTrak data (satellite catal
 
 ## Earlier research
 
-The project began as "on-the-fly satellite graphs" on CelesTrak data, which is where the repo name `otfsat` comes from. That work includes the Relate-vs-Kuzu measurements under Docker limits, and lives in [`docs/06-satellite-research.md`](docs/06-satellite-research.md), [`docs/00`](docs/00-baseline.md)–[`03`](docs/03-small-datasets.md) and [`docs/findings.md`](docs/findings.md).
+The project began as "on-the-fly satellite graphs" on CelesTrak data, which is where the repo name `otfsat` comes from. That work includes the Relate-vs-Kuzu measurements under Docker limits, and is recorded in [`docs/02-metrics-audit.md`](docs/02-metrics-audit.md) and [`docs/findings.md`](docs/findings.md).

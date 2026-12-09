@@ -81,7 +81,6 @@ A what-if for MNA DA1 + MNB DA2 iterates two queries to a fixpoint: the SUPPLIES
 - **Correction:** my earlier answer to this question, "CNTLAB1 still fed by MNB R1A1", was wrong. It left out the stated "all MNB sub–buses". **Verified** (tests/test_demo.py).
 
 ## 2026-12-09 · Copilot on Relate 1.6.0: full-text alarm lookup, Signal nodes, MCP, committed store
-Plan and rubric in [05-hackathon-plan.md](05-hackathon-plan.md).
 
 **Signals.** The book words one measurement differently on different tables:
 - "HYD QTY 2 ind – 0%" on the AC2 table, "HYD QTY 2 – 0%" on another

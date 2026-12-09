@@ -24,7 +24,7 @@ The ACTIONS and NOTES columns aren't loaded yet. Every edge carries `source_page
 `page_label` (the book's own page number, e.g. "7-96"), so any edge can be checked against the PDF by hand.
 
 Extraction is deterministic: word positions from pdfplumber, columns from the header words' x positions, and
-these layout rules, read off the pages (docs/03-small-datasets.md):
+these layout rules, read off the pages (docs/04-fdir-prototype.md):
 - A new item starts at the column's base x. A line indented ~6 pt continues the previous item.
 - After a line ending in ':', indented lines are separate items of that group ("Port RMS:" -> "Port RMS: DPY/STO tb - bp").
 - In CREW INDICATIONS, a line that is only "(F7)", "(R13L)", ... names the cockpit panel of the indications that

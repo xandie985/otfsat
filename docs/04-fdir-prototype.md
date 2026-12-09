@@ -13,7 +13,7 @@ otfsat fdir eval --backends relate,kuzu        # sweep; --frac 0.2,0.4,0.7 --dis
 
 ## 1. Source and graph
 
-**Source.** *Malfunction Procedures*, JSC-48027, Generic Rev F, 2004. Rights and provenance are in [03-small-datasets.md](03-small-datasets.md).
+**Source.** *Malfunction Procedures*, JSC-48027, Generic Rev F, 2004. Rights and provenance are in the README, under "Where the data lives".
 
 **Tables used.** The EPS bus-loss tables: SSR-10 to SSR-148, which is 215 table bands on 184 pages. Each table is one bus at one location. For example, "MNA DA1" is main bus A lost at distribution assembly 1, and "AC2 MMC4" is AC bus 2 at mid motor controller 4. That gives 120 tables in all.
 

@@ -10,3 +10,10 @@ data/graphs/*
 !data/graphs/fdir-master.rl.manifest.json
 .claude/
 results/
+
+# Internal planning notes: kept locally, not published
+docs/00-baseline.md
+docs/01-brainstorm.md
+docs/03-small-datasets.md
+docs/05-hackathon-plan.md
+docs/06-satellite-research.md
