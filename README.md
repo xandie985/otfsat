@@ -68,7 +68,7 @@ Diagnosis follows those relationships backwards, from the alarms to the bus. Che
 You need Python 3.11+. No API keys and no network are needed after the install.
 
 ```bash
-git clone <this repo> && cd on-the-fly-satellite
+git clone https://github.com/xandie985/otfsat.git && cd otfsat
 python3 -m venv .venv && .venv/bin/pip install -e ".[viz]"     # or: uv venv && uv pip install -e ".[viz]"
 .venv/bin/otfsat demo                                          # three scenarios, ~0.5 s, offline
 ```
