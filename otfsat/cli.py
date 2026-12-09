@@ -212,7 +212,7 @@ def cmd_fdir(a) -> int:
 def cmd_demo(a) -> int:
     from . import demo
 
-    return demo.main(a.scenario, a.alarm, a.json, a.html, Path(a.store) if a.store else demo.MASTER)
+    return demo.main(a.scenario, a.alarm, a.json, a.html, Path(a.store) if a.store else demo.MASTER, a.fail)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -273,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("demo", help="alarms -> root-cause bus -> next check -> equipment lost, on the committed store")
     p.add_argument("scenario", nargs="?", choices=["ac2", "mnb-da2", "one-alarm"], help="default: all three")
     p.add_argument("--alarm", action="append", help="your own alarm text (repeatable), e.g. --alarm 'hyd qty 2'")
+    p.add_argument("--fail", action="append", metavar="BUS",
+                   help="what-if: these buses fail (repeatable), e.g. --fail 'MNA DA1' --fail 'MNB DA2'")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--html", metavar="PATH", help="also write the diagnosis graph as an HTML page (needs [viz])")
     p.add_argument("--store", help="fault-graph store (default data/graphs/fdir-master.rl)")

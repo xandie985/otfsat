@@ -11,6 +11,7 @@ When a power bus fails on a spacecraft, dozens of alarms and readings change at 
 1. **Which single bus loss explains what they see.** The candidates are often a whole bus (`AC2`) against one of its phases (`AC2 B`).
 2. **What to check next** to tell the candidates apart.
 3. **What equipment that loss has taken away**, and which other buses lost one of their supplies.
+4. **What two failures do together** that neither does alone.
 
 NASA's answer was paper: the *Bus Loss* tables in the Shuttle Malfunction Procedures (JSC-48027, Rev F, 2004). There are 120 tables, one per bus at one location. Each lists *all* the equipment lost and the crew indications that loss produces (book, page 7-92). People use them by flipping pages and matching by eye.
 
@@ -18,7 +19,7 @@ That book is a graph, and the relationships that matter are these:
 
 - **Bus → indications.** What the crew would see.
 - **Bus → equipment.** What is lost.
-- **Bus → bus.** Which buses supply which.
+- **Bus → bus.** Which buses supply which: partial supplies (`FEEDS`) and whole-bus dependencies the book states (`SUPPLIES`). For example, "MNA FPC1 (Includes … AC1)" and the AC1 table's "AC1 MMC1 Bus pwr" chain into MNA FPC1 → AC1 → AC1 MMC1.
 - **Indication → signal.** The same measurement worded differently on different tables: "HYD QTY 2 ind – 0%" and "HYD QTY 2 – 0%".
 
 Diagnosis follows those relationships backwards, from the alarms to the bus. Checking means comparing the relationships of rival candidates. Every relationship keeps the page it came from, so any answer can be checked against NASA's text.
@@ -42,10 +43,11 @@ Diagnosis follows those relationships backwards, from the alarms to the bus. Che
   (:Bus)-[:INDICATES {page_label, source_page}]->(:Indication {text})
   (:Bus)-[:INDICATES_IF {condition, page_label}]->(:Indication)      only if a switch/mode condition holds
   (:Bus)-[:FEEDS {page_label}]->(:Bus)                               one of the target bus's supplies
+  (:Bus)-[:SUPPLIES {basis, page_label}]->(:Bus)                     stated: this loss takes that bus down
   (:Indication)-[:OF_SIGNAL]->(:Signal {name})                       one measurement, however each table words it
   ```
 
-  - **Size:** 3,493 nodes and 6,003 relationships.
+  - **Size:** 3,493 nodes and 6,182 relationships.
   - **Indexes:** full-text indexes on `Signal.name`, `Indication.text` and `Equipment.name`, plus key constraints.
 
 **Relate capabilities used:**
@@ -55,6 +57,7 @@ Diagnosis follows those relationships backwards, from the alarms to the bus. Che
 | Embedded Python (`relate-db`), single-file store, `read_only=True`, `statement_timeout` | [`otfsat/copilot.py`](otfsat/copilot.py), every query |
 | Full-text index + `SEARCH` clause (BM25) | Typed alarm text → signals (`signal_fts`); built in [`relate_backend.py`](otfsat/backends/relate_backend.py) |
 | Multi-hop Cypher with `COUNT {}` subqueries, `UNWIND`, variable relationship types | Diagnose (Signal ← Indication ← Bus → Indication → Signal), differential, impact ([`copilot.py`](otfsat/copilot.py)) |
+| Variable-length paths (`[:SUPPLIES*1..4]`), pattern comprehensions, `all()` | Upstream chains; two-failure what-if iterated to a fixpoint (`otfsat demo --fail`) |
 | MCP server (`relate serve --mcp stdio --read-only`) | [`.mcp.json`](.mcp.json): an agent gets `read_cypher` + `get_schema`; writes are rejected |
 | Relate CLI (envelope JSON, table, `--param`) | Query the store with no Python ([below](#query-it-with-the-relate-cli)) |
 | `relate.viz` → neo4j-viz | `otfsat demo --html`: the diagnosis as an interactive graph page |
@@ -90,11 +93,23 @@ What you'll see, trimmed:
    Relate, read-only single file: lookup 1.3 ms, diagnose 5.8 ms, explain 0.3 ms, differential 0.7 ms, impact 0.3 ms
 ```
 
+What-if, trimmed (`otfsat demo --fail "MNA DA1" --fail "MNB DA2"`):
+
+```
+72 buses down, 997 equipment items lost, 367 crew signals expected
+Only in combination (no single failure does this): 7 buses, 188 equipment items
+   CNTLAB1      every supply lost: MNB R1A1, MNB DA2, MNA DA1
+   ...
+Still powered, with fewer supplies:
+   CNTLBC1      lost MNB R1A1, MNB DA2; still fed by MNC R1A1, MNC DA3
+```
+
 **More:**
 
 ```bash
 .venv/bin/otfsat demo --alarm "hyd qty 2" --alarm "freon flow loop 2"   # your own alarms, as you'd type them
 .venv/bin/otfsat demo ac2 --html diagnosis.html                         # open diagnosis.html in a browser
+.venv/bin/otfsat demo --fail "MNA DA1" --fail "MNB DA2"                 # what-if: two failures, and what only both do
 .venv/bin/otfsat demo one-alarm --json                                  # machine-readable
 .venv/bin/python -m pytest -q tests/test_demo.py                        # the judge path, as tests
 ```
@@ -150,7 +165,8 @@ The agent writes its own Cypher against the same file, including questions the C
 **Limits:**
 - **Some tables can't be told apart.** Three tables list the identical single indication, so no alarm separates them.
 - **Conditional indications aren't scored**, because they depend on switch positions the graph doesn't know.
-- **Bus order isn't modelled.** The upstream/downstream order along a main bus is not in the graph yet ([`docs/05`](docs/05-hackathon-plan.md)).
+- **Bus order covers only what the book states.** `SUPPLIES` has 179 links from table titles and "Bus pwr" items, and nothing is inferred from overlapping lists. Inference fails here: AC1 supplies everything MNA FPC1 does, but isn't upstream of it.
+  - Reading "all MNB sub–buses" as every `MNB <location>` table is this project's interpretation. The what-if output names this basis wherever it decides an answer.
 
 ## Engine notes
 

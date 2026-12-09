@@ -57,6 +57,7 @@ def run(alarms: list[str], master: Path = MASTER, k: int = 5) -> dict[str, Any]:
             "explain": timed("explain", c.explain, top, obs) if top else [],
             "check_next": timed("differential", c.differential, cands, obs) if len(cands) > 1 else [],
             "impact": timed("impact", c.impact, top) if top else {"equipment": [], "feeds": []},
+            "upstream": timed("upstream", c.upstream, top) if top else [],
         }
     out["timings_ms"] = steps | {"total": round((time.perf_counter() - t0) * 1000, 1)}
     return out
@@ -95,6 +96,10 @@ def render(r: dict[str, Any], title: str = "") -> str:
              f" (+{len(cond)} conditional), e.g.")
     for e in expected[:3]:
         L.append(f"   expect    {e['text'][:60]:60} {_p(e['page'])}")
+    ups = [u for u in r.get("upstream", []) if len(u["chain"]) == 2][:6]
+    if ups:
+        L.append(f"   {top} also goes down if one of these is lost (book's 'Includes' / 'Bus pwr'):")
+        L.append("      " + ", ".join(f"{u['chain'][0]} ({_p(u['pages'][0])})" for u in ups))
 
     if r["check_next"]:
         L.append("\n4. What to check next: indications only one candidate predicts (seeing one confirms it)")
@@ -116,6 +121,33 @@ def render(r: dict[str, Any], title: str = "") -> str:
 
     t = r["timings_ms"]
     L.append("\n" + "   Relate, read-only single file: " + ", ".join(f"{k} {v} ms" for k, v in t.items()))
+    return "\n".join(L)
+
+
+def render_whatif(r: dict[str, Any]) -> str:
+    L = [f"What if {' + '.join(r['failed'])} fail?", "=" * 40]
+    by_round: dict[int, list] = {}
+    for bus, why in r["lost"].items():
+        by_round.setdefault(why["round"], []).append((bus, why))
+    for rnd in sorted(by_round):
+        if rnd == 0:
+            continue
+        L.append(f"\nround {rnd}:")
+        for bus, why in sorted(by_round[rnd]):
+            via = ", ".join(why["via"]) if isinstance(why["via"], list) else why["via"]
+            L.append(f"   {bus:12} lost: {why['basis']:22} via {via}  {_p(why['page'])}")
+    L.append(f"\n{len(r['lost'])} buses down, {r['equipment']} equipment items lost, {r['signals']} crew signals expected")
+    if "only_together" in r and len(r["failed"]) > 1:
+        only = r["only_together"]
+        L.append(f"\nOnly in combination (no single failure does this): {len(only)} buses, "
+                 f"{r['only_together_equipment']} equipment items")
+        for bus, why in sorted(only.items()):
+            L.append(f"   {bus:12} every supply lost: {', '.join(why['via'])}")
+    if r["partial"]:
+        L.append("\nStill powered, with fewer supplies:")
+        for p in r["partial"][:8]:
+            L.append(f"   {p['bus']:12} lost {', '.join(p['gone'])}; still fed by {', '.join(p['left'])}")
+    L.append("\nSUPPLIES links are only those the book states (title 'Includes ...', '<bus> Bus pwr' items).")
     return "\n".join(L)
 
 
@@ -145,9 +177,17 @@ def html(alarms_result: dict[str, Any], path: Path, master: Path = MASTER) -> Pa
 
 
 def main(scenario: str | None, alarms: list[str] | None, as_json: bool, html_path: str | None,
-         master: Path = MASTER) -> int:
+         master: Path = MASTER, fail: list[str] | None = None) -> int:
     if not master.exists():
         raise SystemExit(f"store not found: {master}")
+    if fail:
+        with Copilot(master) as c:
+            try:
+                r = c.combination(fail) if len(fail) > 1 else c.whatif(fail)
+            except ValueError as e:
+                raise SystemExit(str(e))
+        print(json.dumps(r, indent=2, ensure_ascii=False) if as_json else render_whatif(r))
+        return 0
     if alarms:
         todo = [("custom", {"title": "Your alarms", "alarms": alarms})]
     elif scenario:

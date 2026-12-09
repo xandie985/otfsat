@@ -29,6 +29,7 @@ Open the store read-only. Never write to the master. To experiment, copy the fil
   -[:INDICATES {text, page_label, source_page, panel?, category?}]->            (:Indication {key, text})
   -[:INDICATES_IF {condition, text, page_label, ...}]->                         (:Indication)   only if the condition holds
   -[:FEEDS {text, page_label}]->                                                (:Bus)  one of the target's supplies
+  -[:SUPPLIES {basis, text, page_label}]->                                      (:Bus)  this loss takes that bus down
 (:Indication)-[:OF_SIGNAL]->(:Signal {name})  one measurement, however each table words it
 ```
 
@@ -42,6 +43,12 @@ Open the store read-only. Never write to the master. To experiment, copy the fil
 - Map their words to signals with `signal_fts` first; names are terse ("FC2 COOL PUMP ∆P", "HYD QTY 2").
 - A table lists *all* equipment lost and crew indications for that bus loss (book, page 7-92).
 - A FEEDS target (ESS2CA, CNTLAB1, ...) has several supplies, so one bus loss removes only one of them.
+- `SUPPLIES` holds only links the book states. Its `basis` is one of three:
+  - `title`: "BUS LOSS: MNA FPC1 (Includes MNA FLC1, MNA FMC1, AC1)"
+  - `title: all sub-buses`: "MNB DA2 (Includes all MNB sub–buses and AC2)", read as every `MNB <location>` table
+  - `bus pwr item`: "MNA FMC1 Bus pwr" listed as lost on the MNA DA1 table
+
+  Chains go up to 4 links deep, e.g. MNA DA1 → MNA FPC1 → AC1 → AC1 C → AC1 MMC1.
 
 ## Queries
 
@@ -75,6 +82,22 @@ MATCH (b:Bus {name: $bus})-[r:POWERS]->(e) RETURN e.name, r.panel, r.page_label 
 MATCH (b:Bus {name: $bus})-[:FEEDS]->(t)<-[:FEEDS]-(o) WHERE o <> b RETURN t.name, collect(o.name) AS other_supplies
 ```
 
+```cypher
+// 6. what could have taken this bus down (stated chains)
+MATCH p = (u:Bus)-[:SUPPLIES*1..4]->(:Bus {name: $bus})
+RETURN [n IN nodes(p) | n.name] AS chain, [r IN relationships(p) | r.page_label] AS pages ORDER BY length(p)
+
+// 7. one what-if round ($lost = failed buses so far): buses taken down, then fed buses with no supply left.
+//    Repeat with the union until nothing new (otfsat/copilot.py whatif()).
+MATCH (b:Bus)-[r:SUPPLIES]->(d:Bus) WHERE b.name IN $lost AND NOT d.name IN $lost
+RETURN d.name AS bus, b.name AS via, r.basis, r.page_label
+MATCH (t:Bus)<-[:FEEDS]-() WHERE NOT t.name IN $lost
+WITH DISTINCT t, [(t)<-[:FEEDS]-(x) | x.name] AS supplies WHERE all(s IN supplies WHERE s IN $lost)
+RETURN t.name AS bus, supplies
+```
+
+Or run it: `otfsat demo --fail "MNA DA1" --fail "MNB DA2"`. This lists what is lost and why, including the buses lost only in combination (CNTLAB1–3, CABPL1–3, ESS3AB).
+
 Write new queries freely; the schema above is the whole graph. Examples:
 - "which equipment is listed under both AC1 and AC2?"
 - "which buses have the most indications in common with MNA DA1?"
@@ -84,5 +107,7 @@ Write new queries freely; the schema above is the whole graph. Examples:
 Say these when they matter:
 - **Unconditional only:** the scoring uses unconditional indications. Conditional ones (`INDICATES_IF`) depend on switch positions the graph doesn't know.
 - **Some tables can't be told apart.** AC1 MMC3, AC3 MMC2 and AC3 MMC4 list the same single indication, so no alarm separates them.
-- **Bus hierarchy is missing.** The graph has no upstream/downstream order along a main bus. Don't infer that a downstream bus survives an upstream loss.
+- **Bus order is only partly known.** `SUPPLIES` holds what the book states, and nothing is inferred from overlapping equipment lists.
+  - Reading "all MNB sub–buses" as every `MNB <location>` table, including `MNB R1A1`, is this project's reading of the title.
+  - It decides some two-failure answers. The what-if output names the basis for each lost bus; say so when it matters.
 - **Parser accuracy:** about 99.3–99.9% of edges match an independent text extraction (`docs/04-fdir-prototype.md`).

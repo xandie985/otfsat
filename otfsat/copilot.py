@@ -8,6 +8,10 @@
                                                                   what to check next to tell them apart
     impact       one bus loss                                  -> equipment lost by panel, buses that lose one of
                                                                   their supplies and what still feeds them
+    upstream     one bus                                       -> stated SUPPLIES chains that end at it
+    whatif       one or more failed buses                      -> everything lost, to a fixpoint over SUPPLIES
+                                                                  and fully de-supplied FEEDS targets; what is
+                                                                  lost only when the failures combine
 
 Every row that states a fact from the book carries `page_label` (the book's page, e.g. "7-131"), so an answer can
 be checked against NASA's procedure. The same statements work from the Relate CLI and over MCP (README).
@@ -67,6 +71,45 @@ OPTIONAL MATCH (t)<-[:FEEDS]-(o:Bus) WHERE o <> b
 RETURN t.name AS target, f.page_label AS page, collect(o.name) AS other_supplies
 ORDER BY target"""
 
+# Who could have taken this bus down: stated SUPPLIES chains ending at it, shortest first.
+UPSTREAM = """
+MATCH p = (u:Bus)-[:SUPPLIES*1..4]->(:Bus {name: $bus})
+RETURN [n IN nodes(p) | n.name] AS chain, [r IN relationships(p) | r.page_label] AS pages,
+       [r IN relationships(p) | r.basis] AS basis
+ORDER BY length(p), chain[0]"""
+
+# One round of a what-if: buses the lost set takes down (stated SUPPLIES) ...
+WHATIF_SUPPLIES = """
+MATCH (b:Bus)-[r:SUPPLIES]->(d:Bus)
+WHERE b.name IN $lost AND NOT d.name IN $lost
+RETURN d.name AS bus, b.name AS via, r.basis AS basis, r.page_label AS page
+ORDER BY bus, via"""
+
+# ... and fed buses (FEEDS targets) whose every supply is now lost.
+WHATIF_FEEDS = """
+MATCH (t:Bus)<-[:FEEDS]-(:Bus)
+WHERE NOT t.name IN $lost
+WITH DISTINCT t, [(t)<-[f:FEEDS]-(x:Bus) | {name: x.name, page: f.page_label}] AS supplies
+WHERE all(s IN supplies WHERE s.name IN $lost)
+RETURN t.name AS bus, [s IN supplies | s.name] AS via, 'all supplies lost' AS basis,
+       [s IN supplies | s.page][0] AS page"""
+
+WHATIF_PARTIAL = """
+MATCH (t:Bus)<-[:FEEDS]-(x:Bus)
+WHERE NOT t.name IN $lost
+WITH t, collect(x.name) AS supplies
+WITH t, [s IN supplies WHERE s IN $lost] AS gone, [s IN supplies WHERE NOT s IN $lost] AS left
+WHERE size(gone) > 0
+RETURN t.name AS bus, gone, left ORDER BY bus"""
+
+WHATIF_TOTALS = """
+MATCH (b:Bus) WHERE b.name IN $lost
+OPTIONAL MATCH (b)-[:POWERS]->(e:Equipment)
+WITH collect(DISTINCT e) AS eq
+UNWIND $lost AS n
+OPTIONAL MATCH (:Bus {name: n})-[:INDICATES]->(:Indication)-[:OF_SIGNAL]->(s:Signal)
+RETURN size(eq) AS equipment, count(DISTINCT s) AS signals"""
+
 _WORD = re.compile(r"[A-Za-z0-9]+")
 
 
@@ -119,6 +162,37 @@ class Copilot:
 
     def impact(self, bus: str) -> dict[str, list[dict[str, Any]]]:
         return {"equipment": self.q(IMPACT_EQUIPMENT, bus=bus), "feeds": self.q(IMPACT_FEEDS, bus=bus)}
+
+    def upstream(self, bus: str) -> list[dict[str, Any]]:
+        return self.q(UPSTREAM, bus=bus)
+
+    def whatif(self, failed: list[str], max_rounds: int = 10) -> dict[str, Any]:
+        """Failed buses -> everything lost, to a fixpoint: stated SUPPLIES, then fed buses with no supply left,
+        then what those supply, ... Each lost bus records why (the bus or supplies it lost) and the page."""
+        unknown = [f for f in failed if not self.q("MATCH (b:Bus {name: $n}) RETURN 1 AS ok", n=f)]
+        if unknown:
+            raise ValueError(f"no such bus: {', '.join(unknown)}")
+        lost = {f: {"via": None, "basis": "failed", "page": None, "round": 0} for f in failed}
+        for rnd in range(1, max_rounds + 1):
+            names = sorted(lost)
+            new = self.q(WHATIF_SUPPLIES, lost=names) + self.q(WHATIF_FEEDS, lost=names)
+            new = [r for r in new if r["bus"] not in lost]
+            if not new:
+                break
+            for r in new:
+                lost.setdefault(r["bus"], {"via": r["via"], "basis": r["basis"], "page": r["page"], "round": rnd})
+        names = sorted(lost)
+        totals = self.q(WHATIF_TOTALS, lost=names)[0]
+        return {"failed": failed, "lost": lost, "partial": self.q(WHATIF_PARTIAL, lost=names), **totals}
+
+    def combination(self, failed: list[str]) -> dict[str, Any]:
+        """What the failures do together that none does alone: buses lost only in combination."""
+        both = self.whatif(failed)
+        alone = set().union(*(self.whatif([f])["lost"] for f in failed))
+        only = {b: why for b, why in both["lost"].items() if b not in alone}
+        extra = self.q("""MATCH (b:Bus)-[:POWERS]->(e:Equipment) WHERE b.name IN $only
+                          RETURN count(DISTINCT e) AS equipment""", only=sorted(only))[0]["equipment"]
+        return {**both, "only_together": only, "only_together_equipment": extra}
 
     def subgraph(self, bus: str, obs: list[str]):
         """The diagnosis as graph objects (observed alarms, the bus, what it powers and feeds) for relate.viz."""

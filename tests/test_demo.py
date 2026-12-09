@@ -56,3 +56,33 @@ def test_demo_cli_json():
                          capture_output=True, text=True, check=True).stdout
     r = json.loads(out)["one-alarm"]
     assert r["observed_signals"] == ["PL BAY DOORS"] and len(r["candidates"]) > 1
+
+
+def test_supply_targets_read_the_books_wording():
+    from otfsat.loaders.shuttle_mal import supply_targets as st
+    assert st("MNA MMC1 and MNA MMC3 Bus pwr", "MNA MPC1") == ["MNA MMC1", "MNA MMC3"]
+    assert st("MNB MMC1,2,3,4 Bus pwr", "MNB MPC2") == ["MNB MMC1", "MNB MMC2", "MNB MMC3", "MNB MMC4"]
+    assert st("AC3 FMC3 Bus pwr: AMC3 Bus pwr", "AC3 A") == ["AC3 FMC3", "AC3 AMC3"]
+    assert st("MNA FLC1, MNA FMC1, AC1", "MNA FPC1", bare_systems=True) == ["MNA FLC1", "MNA FMC1", "AC1"]
+    assert st("If bus shorted: AC2 payload 3Φ Bus pwr (pwrs MS, PS Patch panel)", "AC2 A") == []
+
+
+def test_supplies_are_stated_and_chain():
+    with Copilot(demo.MASTER) as c:
+        chains = [u["chain"] for u in c.upstream("AC1 MMC1")]
+        assert ["MNA FPC1", "AC1", "AC1 MMC1"] in chains  # "MNA FPC1 (Includes ... AC1)" p. 7-105, then AC1's
+        bases = {r["b"] for r in c.q("MATCH ()-[r:SUPPLIES]->() RETURN DISTINCT r.basis AS b")}
+        assert bases <= {"title", "title: all sub-buses", "bus pwr item"}
+        assert not c.q("MATCH ()-[r:SUPPLIES]->() WHERE r.page_label IS NULL RETURN r LIMIT 1")
+
+
+def test_whatif_two_main_buses():
+    with Copilot(demo.MASTER) as c:
+        one = c.whatif(["MNA FPC1"])
+        assert {"AC1", "AC1 MMC1", "MNA FMC1"} <= set(one["lost"])
+        r = c.combination(["MNA DA1", "MNB DA2"])
+        assert {"CNTLAB1", "CNTLAB2", "CNTLAB3"} <= set(r["only_together"])  # each keeps a supply alone
+        assert "CNTLAB1" not in c.whatif(["MNA DA1"])["lost"]
+        assert any(p["bus"] == "CNTLBC1" and p["left"] for p in r["partial"])  # MNC still feeds it
+        with pytest.raises(ValueError):
+            c.whatif(["NO SUCH BUS"])

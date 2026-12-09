@@ -14,6 +14,7 @@ crew indications for each bus loss". So the graph's edges come from NASA's table
     (:Bus)-[:INDICATES_IF {text, condition, panel, category}]->(:Indication)   "If ...:", "During ...:", "When ...:"
     (:Bus)-[:FEEDS {text}]->(:Bus)      from "MNA pwr to ESS2CA"-style equipment items
     (:Indication)-[:OF_SIGNAL]->(:Signal {name})   the measurement, however each table words it (see signal())
+    (:Bus)-[:SUPPLIES {text, basis}]->(:Bus)    stated: this loss takes that bus's power ("MNA FMC1 Bus pwr")
 
 `key` is the item's text normalised (case, dashes, spacing), so the same indication on two tables is one node.
 Conditional indications get their own relationship type rather than a flag: Relate reads a relationship property
@@ -264,6 +265,9 @@ def _page_tables(p: Any, i: int) -> list[dict[str, Any]]:
     for k, t in enumerate(title_tops):
         band_bottom = title_tops[k + 1] - 2 if k + 1 < len(title_tops) else page_bottom
         title = norm(" ".join(w["text"] for w in big if t - 1 <= w["top"] < t + 20))
+        # "BUS LOSS: MNA MPC1" is followed, in a smaller font, by "(Includes MNA MMC1 & MNA MMC3)".
+        sub = norm(" ".join(w["text"] for w in words if w["size"] < 11.5 and t + 1 <= w["top"] < t + 20))
+        includes = sub[sub.index("(Includes") + 10:].split(")")[0] if "(Includes" in sub else None
         m = TITLE_RE.search(title)
         hdr = {w["text"]: w for w in heads if t < w["top"] < t + 50}
         if not m or "EQUIP/FUNCTION" not in hdr or "CREW" not in hdr:
@@ -279,7 +283,7 @@ def _page_tables(p: Any, i: int) -> list[dict[str, Any]]:
         cr, n_cr = _lines(words, cr0, nt0, top_min, top_max, edge_refs=False)
         tables.append({
             "page": i + 1, "page_label": label.group(1).replace(" ", "") if label else None,
-            "ssr": m.group(1), "bus": norm(m.group(3).replace("Φ", "")), "title": title,
+            "ssr": m.group(1), "bus": norm(m.group(3).replace("Φ", "")), "title": title, "includes": includes,
             "equip": eq, "crew": cr, "edge_note_refs": n_eq + n_cr,
             # Item text starts 2.9 pt right of the column border: 5.8 pt left of the EQUIP header and
             # 12.2 pt left of the CREW header (210.0 vs 215.8 and 332.9 vs 345.1 on every regular page).
@@ -289,6 +293,35 @@ def _page_tables(p: Any, i: int) -> list[dict[str, Any]]:
                              and not w["text"].isdigit()),
         })
     return tables
+
+
+ALL_SUB_RE = re.compile(r"\ball (\S+) sub[–−-]buses\b", re.I)
+SUPPLY_ITEM_RE = re.compile(r"\bbus pwr\b", re.I)
+SUPPLY_LIST_RE = re.compile(r"^(MN[ABC]|AC[123])\s+(?:[A-Z]{3}\s?\d,?\s*)+$")  # "MNB MMC1,MMC2,MMC3," (wrap cut)
+_SUPPLY_TOKEN_RE = re.compile(r"\b(MN[ABC]|AC[123])\b|\b([A-Z]{3}) ?(\d)\b|,\s*(\d)\b")
+
+
+def supply_targets(text: str, src: str, bare_systems: bool = False) -> list[str]:
+    """Bus names an item or title clause states: "MNA MMC1 and MNA MMC3 Bus pwr" -> [MNA MMC1, MNA MMC3];
+    "MNB MMC1,2,3,4 Bus pwr" -> MMC1..MMC4; "AC3 FMC3 Bus pwr: AMC3 Bus pwr" -> AC3 FMC3, AC3 AMC3. A unit without a
+    system prefix takes the last one named, else the source bus's ("AMC1 Bus pwr" under the MNA DA1 table).
+    bare_systems: a system named alone is the whole bus ("(Includes MNA FLC1, MNA FMC1, AC1)" -> AC1). Titles only:
+    in an item, "AC2 payload 3Φ Bus pwr" names no bus."""
+    prefix, unit, out, pending = src.split()[0], None, [], None
+    text = re.sub(r"\b([A-Z]{3}) (\d)\b", r"\1\2", text)  # "MNA FMC 1" -> "MNA FMC1"
+    for sys_, u, n, more in _SUPPLY_TOKEN_RE.findall(text):
+        if sys_:
+            if pending and bare_systems:
+                out.append(pending)
+            prefix, pending = sys_, sys_
+        elif u:
+            unit, pending = u, None
+            out.append(f"{prefix} {u}{n}")
+        elif more and unit:
+            out.append(f"{prefix} {unit}{more}")
+    if pending and bare_systems:
+        out.append(pending)
+    return list(dict.fromkeys(out))
 
 
 _CONDITION_RE = re.compile(r"^(If|When|During|After|Possible)\b[^:]*:\s*", re.I)
@@ -316,6 +349,7 @@ def build(pages: list[dict[str, Any]]) -> GraphData:
     powers, indicates, feeds = g.rel_batch("POWERS", "Bus", "Equipment"), g.rel_batch("INDICATES", "Bus", "Indication"), \
         g.rel_batch("FEEDS", "Bus", "Bus")
     seen: set[tuple] = set()
+    supply_items: list[tuple] = []  # (bus, text, page, page_label, basis), resolved once every bus name is known
     stats = {"pages": len({pg["page"] for pg in pages}), "stray_note_refs": 0, "duplicate_edges": 0, "words_near_notes_column": 0,
              "tables": len(pages)}
     for pg in pages:
@@ -325,6 +359,8 @@ def build(pages: list[dict[str, Any]]) -> GraphData:
             b.update(ssr=pg["ssr"], has_ssr=True, first_page=pg["page"])
         b["pages"] = b.get("pages", 0) + 1
         stats["words_near_notes_column"] += pg.get("cut_words", 0)
+        if pg.get("includes"):
+            supply_items.append((bus, pg["includes"], pg["page"], pg["page_label"], "title"))
         stats["stray_note_refs"] += pg.get("edge_note_refs", 0)
         eq_items, s1 = items_from_lines(pg["equip"], pg["page"], crew=False, base=pg.get("equip_base"))
         cr_items, s2 = items_from_lines(pg["crew"], pg["page"], crew=True, base=pg.get("crew_base"))
@@ -343,6 +379,8 @@ def build(pages: list[dict[str, Any]]) -> GraphData:
                     buses.setdefault(dst, {"name": dst, "has_ssr": False})
                     feeds.add(bus, dst, source_page=pg["page"], page_label=pg["page_label"], text=it.text)
                 continue
+            if SUPPLY_ITEM_RE.search(it.text) or SUPPLY_LIST_RE.match(it.text):
+                supply_items.append((bus, it.text, pg["page"], pg["page_label"], "bus pwr item"))
             key = ("POWERS", bus, canon(it.text))
             if key in seen:
                 stats["duplicate_edges"] += 1
@@ -368,6 +406,25 @@ def build(pages: list[dict[str, Any]]) -> GraphData:
                 indicates_if.add(bus, canon(it.text), condition=it.text.split(":")[0].strip(), **props)
             else:
                 indicates.add(bus, canon(it.text), **props)
+    # SUPPLIES: the book states that a bus loss takes another bus's power with it ("MNA FMC1 Bus pwr" on the MNA DA1
+    # table, "(Includes MNA MMC1 & MNA MMC3)" in the MNA MPC1 title). Only stated links; none inferred from overlaps.
+    supplies = g.rel_batch("SUPPLIES", "Bus", "Bus")
+    known = {n for n, b in buses.items() if b.get("has_ssr")}
+    stats["supplies_unresolved"] = 0
+    for src, text, page, label, basis in supply_items:
+        if basis == "title" and (m := ALL_SUB_RE.search(text)):  # "(Includes all MNB sub–buses and AC2)"
+            found = sorted(t for t in known if t.startswith(m.group(1) + " ") and t != src)
+            found += [t for t in supply_targets(ALL_SUB_RE.sub("", text), src, True) if t in known and t != src]
+            basis = "title: all sub-buses"
+        else:
+            found = [t for t in supply_targets(text, src, bare_systems=basis == "title") if t in known and t != src]
+        if not found:
+            stats["supplies_unresolved"] += 1
+        for dst in found:
+            if ("SUPPLIES", src, dst) in seen:
+                continue
+            seen.add(("SUPPLIES", src, dst))
+            supplies.add(src, dst, text=text, basis=basis, source_page=page, page_label=label)
     # A bus named only as a FEEDS target may also have its own SSR under a longer name ("ESS2CA" vs "ESS2CA FP&LC2").
     g.add_nodes("Bus", "name", list(buses.values()))
     g.add_nodes("Equipment", "key", [{"key": k, "name": v} for k, v in sorted(equipment.items())])

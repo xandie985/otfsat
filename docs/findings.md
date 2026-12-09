@@ -2,6 +2,44 @@
 
 Newest first. Each entry gives the date, what was found, the evidence, and whether it's **verified** or **unverified**.
 
+## 2026-12-09 · Bus order from what the book states: SUPPLIES, upstream chains, two-failure what-if
+**Overlaps are not order.** Inferring order from overlapping equipment lists fails in two ways:
+- **Too weak.** Even where the book states a link, the upstream table lists only part of the downstream one: MNA DA1 holds 57% of MNA FMC1's items, MNB DA2 holds 0% of MNB MMC1's.
+- **Wrong.** AC1 supplies a superset of what MNA FPC1 supplies, yet isn't upstream of it.
+
+So nothing is inferred. **Verified.**
+
+**What the book states.** There are two sources:
+- **Titles,** in a small font under the big-font title (missed until now). Examples: "BUS LOSS: MNA FPC1 (Includes MNA FLC1, MNA FMC1, AC1)" and "MNB DA2 (Includes all MNB sub–buses and AC2)". There are 20 such titles.
+- **"<bus> Bus pwr" items** in the equipment column, e.g. "MNA FMC1 Bus pwr" on the MNA DA1 table (7–103).
+
+`(:Bus)-[:SUPPLIES {basis, page_label}]->(:Bus)` holds 179 links:
+
+| Basis | Links |
+|---|---|
+| "all sub-buses" titles | 96 |
+| Other titles | 40 |
+| "Bus pwr" items | 43 |
+
+Hand-checked on rendered pages 7–103, 7–109, 7–135 and 7–124. **Verified.**
+
+All 42 unresolved "Bus pwr" items were checked:
+- self-references (the AC1 AMC1 table lists "AC1 AMC1 Bus pwr")
+- items with no bus name ("3Φ Bus pwr (pwrs MS, PS Patch pnl)")
+- partial supplies (AUX PLA)
+- a typo in the book ("AC2 MNC1" for MMC1)
+
+The MNA DA1 title says "and AC" without a number; AC1 is reached anyway through MNA FPC1.
+
+**Interpretation, flagged.** "All MNB sub–buses" is read as every `MNB <location>` table, including `MNB R1A1`. The R1A1 page (7–124) doesn't settle it. The what-if output gives the basis for every lost bus.
+
+**Multi-hop result.** Chains go up to 4 links deep, e.g. MNA DA1 → MNA FPC1 → AC1 → AC1 C → AC1 MMC1.
+
+A what-if for MNA DA1 + MNB DA2 iterates two queries to a fixpoint: the SUPPLIES targets, then FEEDS targets with every supply lost.
+- **Total:** 72 buses down, 997 equipment items, 367 crew signals.
+- **Only in combination:** 7 buses (CNTLAB1–3, CABPL1–3, ESS3AB) and 188 equipment items are lost only when both fail.
+- **Correction:** my earlier answer to this question, "CNTLAB1 still fed by MNB R1A1", was wrong. It left out the stated "all MNB sub–buses". **Verified** (tests/test_demo.py).
+
 ## 2026-12-09 · Copilot on Relate 1.6.0: full-text alarm lookup, Signal nodes, MCP, committed store
 Plan and rubric in [05-hackathon-plan.md](05-hackathon-plan.md).
 
