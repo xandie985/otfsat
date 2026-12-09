@@ -110,12 +110,14 @@ UNWIND $lost AS n
 OPTIONAL MATCH (:Bus {name: n})-[:INDICATES]->(:Indication)-[:OF_SIGNAL]->(s:Signal)
 RETURN size(eq) AS equipment, count(DISTINCT s) AS signals"""
 
-_WORD = re.compile(r"[A-Za-z0-9]+")
+_WORD = re.compile(r"[A-Za-z0-9Φφ]+")  # Φ: AC phases ("ΦA") are indexed as words
 
 
 def fulltext_query(text: str) -> str:
     """Operator text -> a safe full-text query: words only, so '(', ':', '/' and quotes can't break the parser,
     and an upper-case AND/OR/NOT typed in an alarm stays a word."""
+    # The book writes AC phases as "ΦA"; an operator types "phase A" or "ph A".
+    text = re.sub(r"(?i)\b(?:phase|ph)\s*([abc])\b", lambda m: "Φ" + m.group(1).upper(), text)
     return " ".join(w.lower() for w in _WORD.findall(text))
 
 

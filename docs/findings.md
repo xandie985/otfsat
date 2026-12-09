@@ -2,6 +2,25 @@
 
 Newest first. Each entry gives the date, what was found, the evidence, and whether it's **verified** or **unverified**.
 
+## 2026-12-09 · STS-93 replay from the mission report
+**Source.** STS-93 Space Shuttle Mission Report, NSTS-37425, read from its text layer. Flight problem STS-93-V-01 (pp. 15, 20–21):
+- a 0.44 s short on AC bus 1 phase A, about 5 s after liftoff
+- voltage 114 → 21.5 Vac
+- a momentary H2O loop light on C/W panel F7, traced to the loop 2 signal conditioner
+- a fuel cell 1 pH sensor self-test
+- SSME 1 DCU A and SSME 3 DCU B disqualified
+
+**Lookup fix.** The lookup sent "AC1 phase A volts" to ΦB: the query tokenizer dropped "Φ", and "phase" never matched "ΦA". The query now rewrites "phase/ph A" to "ΦA" and keeps Φ, which the index tokenizes as a word. **Verified.**
+
+**Result.** The two stated symptoms give AC1 A 2/2, with AC3 A next at 1/2. The book's AC1 A table predicts the loop 2 pump pressure and lists "FC1 pH Snsr" (7–249).
+
+**Not tested.** My first replay also typed "C/W AC VOLT". The report never mentions that light, so I removed it.
+
+**Limits.**
+- A transient is not a sustained loss.
+- The phase voltage names the bus directly, so this shows consistency, not blind diagnosis.
+- The SSME controllers aren't in JSC-48027.
+
 ## 2026-12-09 · Review fixes; F1 vs coverage-first vs upstream explaining-away, measured
 **Parser.** A crew item "Possible" followed by "'S88 EVAP OUT T 1(2)'" was split in two:
 - On 7–261 both lines start at the column's base x.

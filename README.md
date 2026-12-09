@@ -162,6 +162,16 @@ The agent writes its own Cypher against the same file, including questions the C
 - With 20% observed plus 10 unrelated alarms, it's 74%.
 - Relate, Kuzu and a pure-Python scorer give the same answers on every case.
 
+**A real flight, replayed.** About 5 s after the STS-93 liftoff (23 July 1999), a wire shorted on AC bus 1 phase A for 0.44 s. The mission report (NSTS-37425, flight problem STS-93-V-01) records two symptoms: the phase-A voltage dropped from 114 to 21.5 Vac, and an H2O loop light came on.
+
+```bash
+otfsat demo sts-93
+```
+
+Given only those two symptoms, the copilot ranks AC1 A first (2 of 2). It cites the book's AC1 A table, which predicts loop 2 effects (the report blames the loop 2 signal conditioner) and lists the FC1 pH sensor as equipment on p. 7–249 (the report saw it self-test).
+
+This replay has limits, and the demo prints them. It was a transient, not a sustained loss. The voltage reading already names the bus, so the replay shows consistency, not blind diagnosis. The SSME controller losses fall outside this book.
+
 **The hard case is in the demo on purpose.** In `otfsat demo mnb-da2`, F1 ranks the small MNB O15 table (2 of 5 alarms) above MNB DA2 (5 of 5, but 103 indications). The copilot then flags the fix: the book states that MNB O15 loses power whenever MNB DA2 is lost, so one MNB DA2 loss explains every alarm.
 
 It flags rather than re-ranks, for a measured reason. Promoting such upstream buses, or switching to coverage-first or F-beta scores, raises top-1 accuracy when every alarm is real but lowers it when unrelated alarms are mixed in. Over the sweep, plain F1 scores 0.927 against 0.868 for upstream promotion ([`docs/findings.md`](docs/findings.md)).

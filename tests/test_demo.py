@@ -88,3 +88,17 @@ def test_whatif_two_main_buses():
         assert any(p["bus"] == "CNTLBC1" and p["left"] for p in r["partial"])  # MNC still feeds it
         with pytest.raises(ValueError):
             c.whatif(["NO SUCH BUS"])
+
+
+def test_sts93_replay_real_incident():
+    """STS-93 (NSTS-37425, STS-93-V-01): the report's symptoms point at AC1 A, and the book lists the FC1 pH
+    sensor (which self-tested on the undervoltage) under that bus."""
+    from otfsat.copilot import Copilot, fulltext_query
+    assert fulltext_query("AC1 phase A volts") == "ac1 φa volts"
+    r = demo.run(demo.SCENARIOS["sts-93"]["alarms"])
+    top = r["candidates"][0]
+    assert top["bus"] == "AC1 A" and top["hit"] == 2
+    c = Copilot(demo.MASTER)
+    rows = c.q("MATCH (:Bus {name: 'AC1 A'})-[r:POWERS]->(e:Equipment) WHERE e.name = 'FC1 pH Snsr' "
+               "RETURN r.page_label AS page")
+    assert [x["page"] for x in rows] == ["7–249"]

@@ -18,6 +18,18 @@ MASTER = Path(__file__).resolve().parent.parent / "data" / "graphs" / "fdir-mast
 # Alarm sets as an operator would type them: lower case, abbreviated, no units. Each was chosen from one bus
 # table's indications and is checked by tests/test_demo.py; the scenario never tells the copilot the answer.
 SCENARIOS: dict[str, dict[str, Any]] = {
+    "sts-93": {
+        "title": "Real flight: STS-93, 23 July 1999, short on AC bus 1 phase A 5 s after liftoff",
+        "alarms": ["AC1 phase A volts", "C/W H2O LOOP"],  # only what the report states
+        "expect": "AC1 A",
+        "source": "STS-93 Space Shuttle Mission Report, NSTS-37425 (Sept 1999), flight problem STS-93-V-01, "
+                  "pp. 15, 20-21: AC1 phase A fell from 114 to 21.5 Vac; momentary H2O loop light on C/W panel F7; "
+                  "fuel cell 1 pH sensor self-test (high pH).",
+        "note": "A 0.44 s transient, not a sustained loss: the bus recovered, so most of the table never showed. "
+                "The phase-A voltage already names the bus; the graph's part is tying the other effects to it with "
+                "pages: the H2O loop light, loop 2 (report: loop 2 signal conditioner), and the FC1 pH sensor "
+                "listed under AC1 A (p. 7–249). SSME controller losses aren't in this book (ascent procedures).",
+    },
     "ac2": {
         "title": "Cooling, hydraulic and fuel-cell alarms at once",
         "alarms": ["freon flow loop 2", "hyd qty 2", "fc2 cool pump dp", "imu fan dp", "air temp av bay 3"],
@@ -218,7 +230,11 @@ def main(scenario: str | None, alarms: list[str] | None, as_json: bool, html_pat
         r = run(s["alarms"], master)
         results[name] = r
         if not as_json:
-            print(render(r, f"[{name}] {s['title']}"), end="\n\n")
+            out = render(r, f"[{name}] {s['title']}")
+            if s.get("source"):
+                head, _, rest = out.partition("\n\n")
+                out = f"{head}\nSource: {s['source']}\nNote:   {s['note']}\n\n{rest}"
+            print(out, end="\n\n")
         if html_path:
             p = Path(html_path)
             p = p if len(todo) == 1 else p.with_name(f"{p.stem}-{name}{p.suffix or '.html'}")

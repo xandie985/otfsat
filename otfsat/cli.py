@@ -271,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--limit", type=int, default=20)
 
     p = sub.add_parser("demo", help="alarms -> root-cause bus -> next check -> equipment lost, on the committed store")
-    p.add_argument("scenario", nargs="?", choices=["ac2", "mnb-da2", "one-alarm"], help="default: all three")
+    p.add_argument("scenario", nargs="?", choices=["sts-93", "ac2", "mnb-da2", "one-alarm"], help="default: all four")
     p.add_argument("--alarm", action="append", help="your own alarm text (repeatable), e.g. --alarm 'hyd qty 2'")
     p.add_argument("--fail", action="append", metavar="BUS",
                    help="what-if: these buses fail (repeatable), e.g. --fail 'MNA DA1' --fail 'MNB DA2'")
