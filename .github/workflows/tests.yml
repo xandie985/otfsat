@@ -1,0 +1,26 @@
+name: Tests
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        extras: ["viz", "viz,dev"]   # judge install (Relate only), and with Kuzu for the engine comparisons
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[${{ matrix.extras }}]" pytest
+      - name: Store is the committed one
+        run: python -c "import hashlib,json;m=json.load(open('data/graphs/fdir-master.rl.manifest.json'));assert hashlib.sha256(open('data/graphs/fdir-master.rl','rb').read()).hexdigest()==m['sha256']"
+      - run: otfsat demo
+      - run: pytest -q

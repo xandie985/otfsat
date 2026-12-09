@@ -96,6 +96,17 @@ WITH DISTINCT t, [(t)<-[:FEEDS]-(x) | x.name] AS supplies WHERE all(s IN supplie
 RETURN t.name AS bus, supplies
 ```
 
+```cypher
+// 8. procedure audit: tables alarms alone can never point to (no unconditional indication)
+MATCH (b:Bus) WHERE b.has_ssr AND NOT (b)-[:INDICATES]->() RETURN b.name, b.ssr ORDER BY b.name
+
+// 9. procedure audit: tables no alarm can tell apart (identical signal sets)
+MATCH (b:Bus)-[:INDICATES]->(:Indication)-[:OF_SIGNAL]->(s:Signal)
+WITH b, collect(DISTINCT s.name) AS sig
+WITH sig, collect(b.name) AS tables WHERE size(tables) > 1
+RETURN tables, sig
+```
+
 Or run it: `otfsat demo --fail "MNA DA1" --fail "MNB DA2"`. This lists what is lost and why, including the buses lost only in combination (CNTLAB1–3, CABPL1–3, ESS3AB).
 
 Write new queries freely; the schema above is the whole graph. Examples:

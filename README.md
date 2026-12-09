@@ -6,9 +6,24 @@
 
 A 2 MB single-file [Relate](https://relatedb.ai) graph, parsed deterministically from NASA's flown Space Shuttle Malfunction Procedures. An operator, or an AI agent over Relate's MCP server, queries it read-only.
 
+## For judges
+
+| To see | Do this | Time |
+|---|---|---|
+| It working, no install | Open the [live demo](https://xandie985.github.io/otfsat/): Relate 1.6.0 in WebAssembly, store loaded in your browser, read-only | 1 min |
+| A real flight | Preset **STS-93**, or `otfsat demo sts-93`: the 1999 AC1 phase A short, from the mission report's symptoms | 1 min |
+| The hard case, not tuned away | Preset **MNB DA2**: F1 picks a small table; the stated `SUPPLIES` link points to the one bus that explains everything | 1 min |
+| Multi-hop | **What-if** tab, MNA DA1 + MNB DA2: 7 buses lost only in combination, round by round, each with its page | 1 min |
+| The store itself | [`data/graphs/fdir-master.rl`](data/graphs/fdir-master.rl): 2.2 MB, SHA-256 in its manifest. Query it with the Relate CLI or MCP ([below](#query-it-with-the-relate-cli)) | 3 min |
+| Install and test | `pip install -e ".[viz]"`, `otfsat demo`, `pytest` (CI runs the same on every push) | 3 min |
+
+**What is real and what is simulated:**
+- **Real:** the store, every page citation, the STS-93 symptoms, and the procedure audit below.
+- **Simulated:** the 3,780-case accuracy sweep, which draws alarm sets from the same tables the scorer reads. It measures how the ranking copes with missing and stray alarms, not real-world diagnosis.
+
 ## Use case
 
-When a power bus fails on a spacecraft, dozens of alarms and readings change at once, across cooling, hydraulics, fuel cells and life support. The crew and flight controllers have to work out three things:
+When a power bus fails on a spacecraft, dozens of alarms and readings change at once, across cooling, hydraulics, fuel cells and life support. The crew and flight controllers have to work out four things:
 
 1. **Which single bus loss explains what they see.** The candidates are often a whole bus (`AC2`) against one of its phases (`AC2 B`).
 2. **What to check next** to tell the candidates apart.
@@ -26,10 +41,17 @@ That book is a graph, and the relationships that matter are these:
 
 Diagnosis follows those relationships backwards, from the alarms to the bus. Checking means comparing the relationships of rival candidates. Every relationship keeps the page it came from, so any answer can be checked against NASA's text.
 
-**Who benefits:**
-- Operators and FDIR (fault detection, isolation and recovery) engineers, who want a fast, explainable first answer.
-- Agents, which need grounded facts with citations rather than recall.
-- Anyone building ground-segment tools on legacy procedure books.
+**Who uses this, and why the Shuttle:**
+- **Why the Shuttle.** The Shuttle flew its last mission in 2011. Its Malfunction Procedures are still the only complete, flown crewed-vehicle procedure book that is public, which makes it a test bed whose answers anyone can check against the page.
+- **Procedure authors and maintainers, today.** The same graph audits the book itself, with queries in [`AGENTS.md`](AGENTS.md):
+  - 20 of the 120 tables list no unconditional indication, so alarms alone can never point to them.
+  - AC1 MMC3, AC3 MMC2 and AC3 MMC4 list the identical indication, so no alarm separates them.
+  - 42 "Bus pwr" items don't resolve to a table. Most are self-references or partial supplies, and one is a typo in the book ("AC2 MNC1" for AC2 MMC1).
+
+  A flown, revised NASA book still has these gaps. Any team that keeps procedures as failure → effects tables can run the same checks on their own books, before a crew or an operator needs them.
+- **Instructors and simulator teams.** The sweep's generator turns any table into graded alarm sets (missing alarms, stray alarms), and the copilot's answer comes with pages to grade against.
+- **Operators of current vehicles and satellite ground segments: the next step, not yet tested.** Only the loader ([`shuttle_mal.py`](otfsat/loaders/shuttle_mal.py)) is specific to this book. The schema, queries, MCP server and web console take any procedures shaped as source → effects, with pages. Proving that needs a second, public procedure set, and I haven't tried one.
+- **Agents.** Over MCP, an agent gets grounded, cited facts and a store it cannot write to, instead of recall.
 
 ## How it uses Relate
 
@@ -73,7 +95,7 @@ You need Python 3.11+. No API keys and no network are needed after the install.
 ```bash
 git clone https://github.com/xandie985/otfsat.git && cd otfsat
 python3 -m venv .venv && .venv/bin/pip install -e ".[viz]"     # or: uv venv && uv pip install -e ".[viz]"
-.venv/bin/otfsat demo                                          # three scenarios, ~0.5 s, offline
+.venv/bin/otfsat demo                                          # four scenarios (one a real flight), ~0.5 s, offline
 ```
 
 What you'll see, trimmed:
@@ -164,6 +186,7 @@ The agent writes its own Cypher against the same file, including questions the C
 - With 40% or more of a table's indications observed, the right bus is ranked first in 95–100% of cases.
 - With 20% observed plus 10 unrelated alarms, it's 74%.
 - Relate, Kuzu and a pure-Python scorer give the same answers on every case.
+- **This sweep is circular by construction.** The alarm sets come from the same tables the scorer reads, so it tests the ranking's robustness, not real diagnosis. The STS-93 replay below is the one independent check.
 
 **A real flight, replayed.** About 5 s after the STS-93 liftoff (23 July 1999), a wire shorted on AC bus 1 phase A for 0.44 s. The mission report (NSTS-37425, flight problem STS-93-V-01) records two symptoms: the phase-A voltage dropped from 114 to 21.5 Vac, and an H2O loop light came on.
 
@@ -212,87 +235,6 @@ There is also a second, earlier scenario on real CelesTrak data (satellite catal
 - **Earlier work:** dataset research reused from my earlier RelateLens notes. All code here was written from 5 Dec 2026.
 - **License:** Apache-2.0 ([`LICENSE`](LICENSE)).
 
----
+## Earlier research
 
-## Research and engine work (details)
-
-The project began as "on-the-fly satellite graphs": small graphs built, queried and thrown away per task, on board or in the ground segment. That work is kept below.
-
-### Docs
-
-- [`docs/00-baseline.md`](docs/00-baseline.md): what Relate is and isn't, design rules, reusable assets, open questions.
-- [`docs/01-brainstorm.md`](docs/01-brainstorm.md): project directions scored against Relate's strengths, with a recommendation.
-- [`docs/findings.md`](docs/findings.md): dated log of verified facts and measurements.
-- [`docs/02-metrics-audit.md`](docs/02-metrics-audit.md): every metric, how it's measured, what it includes, known caveats.
-- [`docs/03-small-datasets.md`](docs/03-small-datasets.md): small, graph-shaped public datasets (and agency licences); why the Shuttle Malfunction Procedures.
-- [`docs/04-fdir-prototype.md`](docs/04-fdir-prototype.md): the bus-loss parser, its quality checks, the root-cause evaluation and engine costs.
-
-### Development setup
-
-```bash
-uv venv --python 3.12 && uv pip install -e ".[dev]"     # dev includes Kuzu + pyarrow
-.venv/bin/python -m pytest -q
-```
-
-### Workflow
-
-```bash
-otfsat datasets                    # what's registered, where it comes from, its terms, what's downloaded
-otfsat fetch satcat                # CelesTrak catalogue -> data/raw/satcat/ (+ manifest: URL, time, SHA-256)
-otfsat fetch socrates              # CelesTrak SOCRATES conjunctions -> data/raw/socrates/
-otfsat import satcat ~/Downloads/satcat.csv   # or register a file you downloaded yourself
-otfsat build                       # catalogue -> data/graphs/ssa-master.rl (immutable, checksummed manifest)
-otfsat queries                     # the SSA query pack
-otfsat bench                       # task copy + conjunction overlay + query pack -> table + results/*.json
-otfsat --backend kuzu build        # the same master for another engine (data/graphs/ssa-master.kuzu)
-otfsat compare --backends relate,kuzu,kuzu:1 --repeat 3   # engines interleaved; medians ± range, answer hashes
-otfsat report results/compare-*.json          # re-print a saved result
-otfsat opencost --series STARLINK ONEWEB       # full task copy vs extracted task subgraph
-otfsat query "MATCH (o:Object {norad_id: 25544}) RETURN o.name" --socrates data/raw/socrates/sort-minRange.csv
-
-otfsat fetch shuttle-mal           # NASA JSC-48027 Malfunction Procedures PDF (4.9 MB)
-otfsat --backend relate fdir build # bus-loss tables -> data/graphs/fdir-master.rl (likewise --backend kuzu)
-otfsat fdir eval                   # alarms -> root-cause bus on both engines: top-1/top-3 sweep, latency, memory
-```
-
-#### Docker (resource usage under limits)
-
-```bash
-docker/run.sh                       # 4 CPUs, 4 GB, swap off; one container per engine
-CPUS=1 MEM=1g TAG=small docker/run.sh   # constrained profile; OOM kills are recorded
-```
-
-Each container runs build + compare + opencost under `otfsat.cgmon`, which samples the kernel's cgroup accounting (memory.peak, anon vs page cache, CPU). The script then prints, per phase, the cgroup figures next to the in-process ones (`results/docker/<TAG>/summary.txt`).
-
-Every result records the power source; `compare` and `opencost` warn when a laptop isn't on AC (battery made runs ~2× slower here).
-
-`fetch` won't download again before the source's update interval has passed, and it stops on any non-200 response, as CelesTrak's usage policy asks.
-
-### Layout
-
-| Path | Role |
-|---|---|
-| `otfsat/datasets.py` | Dataset register (URL, terms, update interval) and polite downloader |
-| `otfsat/model.py` | `GraphData`, the backend-neutral graph that every loader produces and every backend builds from |
-| `otfsat/loaders/` | One loader per dataset: `satcat` (master graph), `socrates` (close-approach overlay), `shuttle_mal` (bus-loss tables from the PDF, with an independent cross-check) |
-| `otfsat/store.py` | Immutable master + manifest; `task_copy()` makes a disposable copy and verifies the master's checksum before and after |
-| `otfsat/backends/` | Engine interface: `relate`, `kuzu` (schema inferred from GraphData, bulk `COPY` from Arrow) |
-| `otfsat/queries/ssa.py` | Query pack: question, hop count, reference Cypher, fully ordered results, engine-specific `variants` |
-| `otfsat/bench.py` | Runs a pack on a task copy, each phase in its own process: timings, engine memory, result hashes |
-| `otfsat/opencost.py` | Full task copy vs extracted task subgraph, with an answer-equality check |
-| `otfsat/fdir.py` | Root-cause scores (shared Cypher), inverse-problem evaluation, a pure-Python reference scorer |
-| `otfsat/cgmon.py` | cgroup v2 monitor for containers, and per-phase slicing of its samples |
-| `docker/` | Pinned image (`requirements.lock`) and `run.sh` |
-
-### Graph (SSA scenario)
-
-```
-(:Object)-[:LAUNCHED_ON]->(:Launch)-[:FROM_SITE]->(:LaunchSite)
-(:Object)-[:OWNED_BY]->(:Owner)
-(:Object)-[:FRAGMENT_OF]->(:Object)          derived from debris names
-(:Object)-[:IN_SERIES]->(:Series)            derived from payload names
-(:Object)-[:CLOSE_APPROACH {tca, min_range_km, max_prob, ...}]->(:Object)   overlay, task copy only
-```
-
-
-
+The project began as "on-the-fly satellite graphs" on CelesTrak data, which is where the repo name `otfsat` comes from. That work includes the Relate-vs-Kuzu measurements under Docker limits, and lives in [`docs/06-satellite-research.md`](docs/06-satellite-research.md), [`docs/00`](docs/00-baseline.md)–[`03`](docs/03-small-datasets.md) and [`docs/findings.md`](docs/findings.md).
