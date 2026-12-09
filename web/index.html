@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>OTFSAT — Shuttle FDIR Copilot on Relate WASM</title>
+  <meta name="description" content="On-the-fly spacecraft fault isolation and impact tracing in a 2.2 MB embedded Relate graph built from NASA's Shuttle Malfunction Procedures (JSC-48027), running live in WebAssembly.">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">◆</span>
+        <span class="brand-name">OTFSAT</span>
+        <span class="brand-sep" aria-hidden="true">/</span>
+        <span class="brand-sub">Shuttle FDIR Copilot</span>
+      </div>
+      <div class="topbar-meta">
+        <span id="engine-status" class="status-pill status-loading" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="engine-status-text">Booting Relate 1.6.0 WASM…</span>
+        </span>
+        <a class="nav-link" href="https://github.com/xandie985/otfsat" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-kicker">NASA JSC-48027 (Rev F, 2004) · Embedded Relate Graph · Zero Backend</div>
+      <h1 id="hero-title">Turn an alarm flood into a NASA-cited diagnosis in milliseconds.</h1>
+      <p class="hero-lead">
+        A <strong>2.2 MB</strong> embedded fault graph parsed deterministically from Space Shuttle electrical bus-loss
+        procedures. Running live inside your browser on <strong>Relate 1.6.0 WebAssembly</strong> — no server,
+        no API keys, read-only by construction, with every fact traced to its exact NASA manual page.
+      </p>
+
+      <div class="metrics-strip" aria-label="Measured project benchmarks">
+        <div class="metric-card">
+          <div class="metric-value">2.2 MB <span class="metric-subval">/ 60 MB RAM</span></div>
+          <div class="metric-label">11× lighter in memory than Kuzu (687 MB) on this fault graph</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value" id="metric-graph">3,484 <span class="metric-subval">nodes · 6,179 edges</span></div>
+          <div class="metric-label">120 bus-loss tables, 725 canonical signals, 179 supply links</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value" id="metric-latency">&lt; 30 ms</div>
+          <div class="metric-label">End-to-end alarm resolution, ranking, differential &amp; blast radius</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">100% <span class="metric-subval">page-cited</span></div>
+          <div class="metric-label">99.3–99.9% parser agreement vs independent PDF text extraction</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="console" aria-label="Interactive FDIR workspace">
+      <div class="tablist" role="tablist" aria-label="FDIR console views">
+        <button type="button" role="tab" id="tab-diagnose" aria-selected="true" tabindex="0">
+          Alarm Flood Diagnosis
+        </button>
+        <button type="button" role="tab" id="tab-whatif" aria-selected="false" tabindex="-1">
+          Two-Failure What-If Cascade
+        </button>
+        <button type="button" role="tab" id="tab-cypher" aria-selected="false" tabindex="-1">
+          Read-Only Cypher Console
+        </button>
+      </div>
+
+      <!-- TAB 1: DIAGNOSE -->
+      <div id="panel-diagnose" role="tabpanel" aria-labelledby="tab-diagnose" tabindex="0">
+        <div class="panel-body">
+          <div class="section-head">
+            <div>
+              <h2>1. Select an anomaly scenario or compose your own alarm stream</h2>
+              <p class="muted">Alarms match against canonical Shuttle signals, rank candidate buses (F1), find disambiguating checks, and trace downstream impact.</p>
+            </div>
+          </div>
+
+          <div class="scenario-grid" id="scenario-grid" role="group" aria-label="Preset fault scenarios"></div>
+
+          <div id="scenario-banner" class="callout callout-info" hidden></div>
+
+          <div class="alarm-composer">
+            <div class="chips" id="alarm-chips" aria-label="Active alarms"></div>
+            <form id="alarm-form" class="alarm-input-row">
+              <label class="sr-only" for="alarm-input">Add an alarm or telemetry symptom</label>
+              <input id="alarm-input" list="signal-datalist" type="text" placeholder="Type an alarm (e.g. 'hyd qty 2', 'AC1 phase A volts', 'cab dp/dt')…" autocomplete="off">
+              <datalist id="signal-datalist"></datalist>
+              <button type="submit" class="btn btn-primary">Add &amp; Diagnose</button>
+              <button type="button" id="btn-clear-alarms" class="btn btn-ghost">Clear</button>
+            </form>
+          </div>
+
+          <div id="diag-loading" class="loading-box">Waiting for Relate WASM to load the Shuttle fault graph…</div>
+
+          <div id="diag-results" hidden>
+            <div class="timing-bar" id="diag-timings"></div>
+
+            <div class="subcard">
+              <h3>Signal Grounding <span class="badge badge-muted" id="search-mode-badge">BM25</span></h3>
+              <div id="signal-matches" class="signal-match-list"></div>
+            </div>
+
+            <div class="two-col">
+              <div class="subcard">
+                <div class="subcard-head">
+                  <h3>Candidate Bus Losses <span class="badge badge-cyan">F1 ranking</span></h3>
+                </div>
+                <div id="candidates-list" class="candidates-list"></div>
+                <div id="upstream-callout" class="callout callout-amber" hidden></div>
+                <div id="close-score-note" class="inline-note" hidden></div>
+              </div>
+
+              <div class="subcard">
+                <div class="subcard-head">
+                  <h3>Interactive Fault Subgraph</h3>
+                  <div class="legend" aria-label="Graph legend">
+                    <span class="leg"><i class="dot dot-up"></i>Upstream</span>
+                    <span class="leg"><i class="dot dot-top"></i>Top Bus</span>
+                    <span class="leg"><i class="dot dot-sig"></i>Observed</span>
+                    <span class="leg"><i class="dot dot-fed"></i>Fed Bus</span>
+                    <span class="leg"><i class="dot dot-eq"></i>Lost Equip</span>
+                  </div>
+                </div>
+                <div class="graph-wrap">
+                  <svg id="fault-svg" viewBox="0 0 760 400" role="img" aria-label="Fault isolation graph"></svg>
+                </div>
+                <div id="graph-inspector" class="graph-inspector">Hover or click any node or edge in the diagram to inspect its NASA page citation.</div>
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="subcard">
+                <h3>What to Check Next <span class="badge badge-muted">differential checks</span></h3>
+                <p class="muted small">Unseen signals predicted by only one top candidate. Confirming one separates the rivals.</p>
+                <div id="differential-list" class="diff-list"></div>
+
+                <h3 class="mt-lg">Why the Top Bus Fits</h3>
+                <div id="explain-list" class="explain-list"></div>
+              </div>
+
+              <div class="subcard">
+                <div class="subcard-head">
+                  <h3>Blast Radius: Lost Equipment &amp; Feeds</h3>
+                  <label class="sr-only" for="equip-filter">Filter equipment or panel</label>
+                  <input id="equip-filter" class="filter-input" type="search" placeholder="Filter panel or item…">
+                </div>
+                <div id="feeds-list" class="feeds-list"></div>
+                <div id="equipment-summary" class="inline-note"></div>
+                <div class="table-scroll">
+                  <table class="data-table" id="equipment-table">
+                    <thead>
+                      <tr><th>Panel</th><th>Equipment Lost</th><th>NASA Page</th></tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: TWO-FAILURE WHAT-IF -->
+      <div id="panel-whatif" role="tabpanel" aria-labelledby="tab-whatif" hidden="until-found">
+        <div class="panel-body">
+          <div class="section-head">
+            <div>
+              <h2>Two-Failure Cascade &amp; Redundancy Analysis</h2>
+              <p class="muted">Follows NASA's stated <code>SUPPLIES</code> links ("Includes …", "Bus pwr") and multi-feed redundancy (<code>FEEDS</code>) to a fixpoint — exposing buses lost <strong>only when failures combine</strong>.</p>
+            </div>
+          </div>
+
+          <div class="preset-row" id="whatif-presets">
+            <button type="button" class="btn btn-chip active" data-fail="MNA DA1,MNB DA2">MNA DA1 + MNB DA2</button>
+            <button type="button" class="btn btn-chip" data-fail="MNA FPC1,MNB FPC2">MNA FPC1 + MNB FPC2</button>
+            <button type="button" class="btn btn-chip" data-fail="AC1,AC2">AC1 + AC2</button>
+            <button type="button" class="btn btn-chip" data-fail="MNA DA1">Single: MNA DA1 only</button>
+          </div>
+
+          <form id="whatif-form" class="whatif-controls">
+            <div class="select-group">
+              <label for="fail-bus-1">Primary failed bus</label>
+              <select id="fail-bus-1"></select>
+            </div>
+            <div class="select-group">
+              <label for="fail-bus-2">Second failed bus (optional)</label>
+              <select id="fail-bus-2"></select>
+            </div>
+            <button type="submit" class="btn btn-primary">Trace Cascade</button>
+          </form>
+
+          <div id="whatif-results" hidden>
+            <div class="whatif-kpis" id="whatif-kpis"></div>
+            <div id="only-together-box" class="callout callout-red" hidden></div>
+
+            <div class="two-col">
+              <div class="subcard">
+                <h3>Round-by-Round Propagation</h3>
+                <div id="whatif-rounds" class="rounds-list"></div>
+              </div>
+              <div class="subcard">
+                <h3>Still Powered (Reduced Redundancy)</h3>
+                <p class="muted small">Multi-feed buses that lose one or more supplies yet retain at least one live feed.</p>
+                <div id="whatif-partial" class="partial-list"></div>
+              </div>
+            </div>
+
+            <p class="inline-note mt-md">
+              Modeling caveat: <code>SUPPLIES</code> includes only links stated in JSC-48027 ("Includes …" titles and "&lt;bus&gt; Bus pwr" items). "Includes all MNA/MNB sub–buses" is read as every <code>MNA/MNB &lt;location&gt;</code> table, including <code>R1A1</code>.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: READ-ONLY CYPHER CONSOLE -->
+      <div id="panel-cypher" role="tabpanel" aria-labelledby="tab-cypher" hidden="until-found">
+        <div class="panel-body">
+          <div class="section-head">
+            <div>
+              <h2>Read-Only Cypher Console (Relate 1.6.0 WASM)</h2>
+              <p class="muted">Every query executes directly inside Relate WASM with <code>{ readOnly: true }</code>. Mutating queries are rejected by the engine.</p>
+            </div>
+          </div>
+
+          <div class="preset-row" id="cypher-presets"></div>
+
+          <form id="cypher-form" class="cypher-form">
+            <label class="sr-only" for="cypher-input">Cypher query</label>
+            <textarea id="cypher-input" rows="5" spellcheck="false"></textarea>
+            <div class="cypher-actions">
+              <button type="submit" class="btn btn-primary">Execute Read-Only</button>
+              <span class="muted small" id="cypher-meta">Ctrl/Cmd + Enter to run</span>
+            </div>
+          </form>
+
+          <div id="cypher-error" class="callout callout-red" hidden></div>
+          <div class="table-scroll mt-md" id="cypher-table-wrap" hidden>
+            <table class="data-table" id="cypher-table">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <div class="footer-card">
+      <div>
+        <h3>Proven here vs. what would come next</h3>
+        <p class="muted small">
+          <strong>Proven:</strong> A <strong>2.2 MB</strong> single-file Relate graph built deterministically from NASA JSC-48027 (Rev F) that performs on-the-fly fault isolation, disambiguating sensor selection, and multi-hop cascade tracing in milliseconds — sized for edge/onboard budgets (<strong>60 MB</strong> peak engine RAM vs 687 MB in Kuzu; tested under 1-CPU / 1-GB Linux Docker limits).
+        </p>
+        <p class="muted small">
+          <strong>Not yet built:</strong> Does not execute recovery steps (the manual's <code>ACTIONS</code> and flowchart procedures are unparsed), has no live spacecraft telemetry or switch-state loop (<code>INDICATES_IF</code>), and has not been benchmarked on flight-qualified hardware. Because Relate retains freed memory across close calls, onboard deployments should run tasks in short-lived processes.
+        </p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/xandie985/otfsat" target="_blank" rel="noopener noreferrer">Repository</a>
+        <a href="https://github.com/xandie985/otfsat/blob/main/docs/04-fdir-prototype.md" target="_blank" rel="noopener noreferrer">FDIR Evaluation</a>
+        <a href="https://github.com/xandie985/otfsat/blob/main/docs/02-metrics-audit.md" target="_blank" rel="noopener noreferrer">Metrics &amp; Docker Audit</a>
+        <a href="https://relatedb.ai" target="_blank" rel="noopener noreferrer">Relate DB</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

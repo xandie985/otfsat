@@ -102,3 +102,11 @@ def test_sts93_replay_real_incident():
     rows = c.q("MATCH (:Bus {name: 'AC1 A'})-[r:POWERS]->(e:Equipment) WHERE e.name = 'FC1 pH Snsr' "
                "RETURN r.page_label AS page")
     assert [x["page"] for x in rows] == ["7–249"]
+
+
+def test_web_export_matches_master():
+    """web/data is exported from the committed store (scripts/export_web_graph.py); rerun it after a rebuild."""
+    import hashlib
+    from pathlib import Path
+    meta = json.loads(Path("web/data/meta.json").read_text())
+    assert meta["master_sha256"] == hashlib.sha256(demo.MASTER.read_bytes()).hexdigest()

@@ -2,6 +2,8 @@
 
 **Alarm flood → root-cause bus → what to check next → what's lost, with the NASA page for every claim.**
 
+> **Live Browser Demo (zero install):** **[xandie985.github.io/otfsat](https://xandie985.github.io/otfsat/)** — loads the Shuttle FDIR graph into `@relate/relate-wasm@1.6.0` directly in your browser (alarm diagnosis, interactive subgraph, two-failure what-if cascade, and read-only Cypher console).
+
 A 2 MB single-file [Relate](https://relatedb.ai) graph, parsed deterministically from NASA's flown Space Shuttle Malfunction Procedures. An operator, or an AI agent over Relate's MCP server, queries it read-only.
 
 ## Use case
@@ -47,7 +49,7 @@ Diagnosis follows those relationships backwards, from the alarms to the bus. Che
   (:Indication)-[:OF_SIGNAL]->(:Signal {name})                       one measurement, however each table words it
   ```
 
-  - **Size:** 3,493 nodes and 6,182 relationships.
+  - **Size:** 3,484 nodes and 6,179 relationships.
   - **Indexes:** full-text indexes on `Signal.name`, `Indication.text` and `Equipment.name`, plus key constraints.
 
 **Relate capabilities used:**
@@ -60,6 +62,7 @@ Diagnosis follows those relationships backwards, from the alarms to the bus. Che
 | Variable-length paths (`[:SUPPLIES*1..4]`), pattern comprehensions, `all()` | Upstream chains; two-failure what-if iterated to a fixpoint (`otfsat demo --fail`) |
 | MCP server (`relate serve --mcp stdio --read-only`) | [`.mcp.json`](.mcp.json): an agent gets `read_cypher` + `get_schema`; writes are rejected |
 | Relate CLI (envelope JSON, table, `--param`) | Query the store with no Python ([below](#query-it-with-the-relate-cli)) |
+| Browser WASM (`@relate/relate-wasm@1.6.0`, Web Worker) | [`web/`](web/): zero-backend interactive FDIR console on GitHub Pages |
 | `relate.viz` → neo4j-viz | `otfsat demo --html`: the diagnosis as an interactive graph page |
 | Key constraints, batched `UNWIND` loads | [`relate_backend.py`](otfsat/backends/relate_backend.py) |
 
@@ -96,7 +99,7 @@ What you'll see, trimmed:
 What-if, trimmed (`otfsat demo --fail "MNA DA1" --fail "MNB DA2"`):
 
 ```
-72 buses down, 997 equipment items lost, 367 crew signals expected
+72 buses down, 997 equipment items lost, 360 crew signals expected
 Only in combination (no single failure does this): 7 buses, 188 equipment items
    CNTLAB1      every supply lost: MNB R1A1, MNB DA2, MNA DA1
    ...
