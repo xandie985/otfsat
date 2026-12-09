@@ -1,275 +1,564 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
-  <title>OTFSAT — Shuttle FDIR Copilot on Relate WASM</title>
-  <meta name="description" content="On-the-fly spacecraft fault isolation and impact tracing in a 2.2 MB embedded Relate graph built from NASA's Shuttle Malfunction Procedures (JSC-48027), running live in WebAssembly.">
+  <title>OTFSAT — Orbiter Fault Triage · NASA JSC-48027</title>
+  <meta name="description" content="Turn an alarm flood into a NASA-cited Space Shuttle bus-loss diagnosis in milliseconds. Embedded Relate 1.6.0 graph, read-only by construction.">
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/big-shoulders-display@5.1.0/700.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/big-shoulders-display@5.1.0/800.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/space-grotesk@5.1.0/500.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/space-grotesk@5.1.0/700.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5.1.0/400.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5.1.0/500.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5.1.0/600.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">◆</span>
-        <span class="brand-name">OTFSAT</span>
-        <span class="brand-sep" aria-hidden="true">/</span>
-        <span class="brand-sub">Shuttle FDIR Copilot</span>
+<canvas id="stars" aria-hidden="true"></canvas>
+
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 40 40" aria-hidden="true">
+      <circle cx="20" cy="20" r="17" fill="none" stroke="#3fd6ff" stroke-width="1.4" opacity=".8"/>
+      <ellipse cx="20" cy="20" rx="18.5" ry="7.5" fill="none" stroke="#5b8cff" stroke-width="1" transform="rotate(-24 20 20)" opacity=".75"/>
+      <path d="M20 7 L28 29 L20 24.4 L12 29 Z" fill="#ffb02e"/>
+      <circle cx="33" cy="12" r="1.7" fill="#ff5ad1"/>
+    </svg>
+    <div class="brand-txt">
+      <div class="brand-name">OTF<em>SAT</em></div>
+      <div class="brand-sub">Orbiter Fault Triage</div>
+    </div>
+  </div>
+
+  <nav class="ws-tabs" role="tablist" aria-label="Workspaces">
+    <button type="button" role="tab" id="tab-diagnose" class="ws-tab on" data-ws="diagnose" aria-selected="true" tabindex="0">
+      <span class="n">01</span>Diagnose
+    </button>
+    <button type="button" role="tab" id="tab-cascade" class="ws-tab" data-ws="cascade" aria-selected="false" tabindex="-1">
+      <span class="n">02</span>Cascade
+    </button>
+    <button type="button" role="tab" id="tab-cypher" class="ws-tab" data-ws="cypher" aria-selected="false" tabindex="-1">
+      <span class="n">03</span>Cypher
+    </button>
+  </nav>
+
+  <div class="hdr-right">
+    <div id="clock" title="Greenwich Mean Time">--:--:-- GMT</div>
+    <div class="led-chip" role="status" aria-live="polite">
+      <span class="led" id="engineLed"></span>
+      <span class="lt" id="engineTxt">RELATE 1.6.0 WASM · LOADING</span>
+    </div>
+    <button type="button" class="icon-btn on" id="sndBtn" title="Toggle console audio" aria-pressed="true">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+        <path d="M2 6v4h3l4 3V3L5 6H2z" fill="currentColor" stroke="none"/>
+        <path class="snd-waves" d="M11.5 5.5a3.5 3.5 0 010 5M13.2 3.8a6 6 0 010 8.4"/>
+      </svg>
+      <span id="sndTxt">SND ON</span>
+    </button>
+    <button type="button" class="icon-btn" id="manualBtn" title="Manual &amp; provenance">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+        <path d="M2.5 3.5A1.5 1.5 0 014 2h9.5v11H4a1.5 1.5 0 00-1.5 1.5v-11z"/>
+        <path d="M2.5 12.5A1.5 1.5 0 014 11h9.5"/>
+        <path d="M5.5 5h5M5.5 7.5h5"/>
+      </svg>
+      <span>MANUAL</span>
+    </button>
+  </div>
+</header>
+
+<main>
+  <section class="hero" id="top">
+    <div>
+      <div class="eyebrow rv"><span class="dot"></span>NASA JSC-48027 · REV F (2004) · EMBEDDED RELATE GRAPH · ZERO BACKEND</div>
+      <h1 class="rv">Alarm flood in.<span class="l2">NASA-cited diagnosis out.</span></h1>
+      <p class="hero-copy rv">
+        A <b id="copyPack">2.2 MB</b> embedded fault graph parsed deterministically from Space Shuttle
+        electrical bus-loss procedures. Running live inside your browser on <span class="hl">Relate 1.6.0 WebAssembly</span> —
+        no server, no API keys, <b>read-only by construction</b>, with every fact traced to its exact NASA manual page.
+      </p>
+      <div class="hero-ctas rv">
+        <button type="button" class="btn btn-amber" id="heroRun">
+          <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5v11l9-5.5-9-5.5z"/></svg>
+          Run STS-93 Replay
+        </button>
+        <button type="button" class="btn btn-ghost" id="heroCypher">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M2 3.5h12v9H2z"/>
+            <path d="M4.5 6.5l2 1.5-2 1.5M8.5 10h3"/>
+          </svg>
+          Open Cypher Console
+        </button>
       </div>
-      <div class="topbar-meta">
-        <span id="engine-status" class="status-pill status-loading" role="status" aria-live="polite">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="engine-status-text">Booting Relate 1.6.0 WASM…</span>
-        </span>
-        <a class="nav-link" href="https://github.com/xandie985/otfsat" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <div class="boot rv" aria-live="polite">
+        <div class="boot-head">
+          <span class="sq" style="background:#ff4d55"></span>
+          <span class="sq" style="background:#ffb02e"></span>
+          <span class="sq" style="background:#35f19c"></span>
+          &nbsp;FLIGHT SOFTWARE BOOT · RELATE WASM
+        </div>
+        <div class="boot-body" id="bootLog"></div>
+        <div class="boot-bar"><i id="bootBar"></i></div>
       </div>
     </div>
-  </header>
 
-  <main class="container">
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-kicker">NASA JSC-48027 (Rev F, 2004) · Embedded Relate Graph · Zero Backend</div>
-      <h1 id="hero-title">Turn an alarm flood into a NASA-cited diagnosis in milliseconds.</h1>
-      <p class="hero-lead">
-        A <strong>2.2 MB</strong> embedded fault graph parsed deterministically from Space Shuttle electrical bus-loss
-        procedures. Running live inside your browser on <strong>Relate 1.6.0 WebAssembly</strong> — no server,
-        no API keys, read-only by construction, with every fact traced to its exact NASA manual page.
-      </p>
+    <div class="orbiter-panel rv">
+      <div class="op-head"><span>ORBITER · EPS SCHEMATIC</span><b>ILLUSTRATIVE · NOT TO SCALE</b></div>
+      <div class="orbiter-wrap">
+        <svg viewBox="0 0 420 540" role="img" aria-label="Space Shuttle orbiter plan view with electrical power system trace">
+          <defs>
+            <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+              <feGaussianBlur stdDeviation="2.4" result="b"/>
+              <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+            <linearGradient id="hull" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#1b2a4d"/>
+              <stop offset="1" stop-color="#0d1528"/>
+            </linearGradient>
+          </defs>
+          <g stroke="#2c3f6e" stroke-width=".7" opacity=".55">
+            <line x1="210" y1="8" x2="210" y2="532" stroke-dasharray="3 6"/>
+            <line x1="30" y1="270" x2="390" y2="270" stroke-dasharray="3 6"/>
+            <line x1="46" y1="120" x2="46" y2="470"/>
+            <line x1="42" y1="120" x2="50" y2="120"/>
+            <line x1="42" y1="470" x2="50" y2="470"/>
+          </g>
+          <text x="38" y="298" fill="#5d6a8c" font-family="IBM Plex Mono,monospace" font-size="8" transform="rotate(-90 38 298)">37.24 M · FUSELAGE</text>
+          <path d="M177 238 L54 428 L58 442 L177 452 Z" fill="url(#hull)" stroke="#4a6db3" stroke-width="1.3"/>
+          <path d="M243 238 L366 428 L362 442 L243 452 Z" fill="url(#hull)" stroke="#4a6db3" stroke-width="1.3"/>
+          <path d="M177 252 L70 424 M243 252 L350 424 M60 436 L177 446 M362 436 L243 446" stroke="#33507f" stroke-width=".8" fill="none"/>
+          <path d="M177 398 C158 402 150 424 156 448 L177 452 Z" fill="#131f3a" stroke="#4a6db3" stroke-width="1.2"/>
+          <path d="M243 398 C262 402 270 424 264 448 L243 452 Z" fill="#131f3a" stroke="#4a6db3" stroke-width="1.2"/>
+          <path d="M210 26 C193 42 181 70 179 106 L177 148 L177 442 L186 466 L234 466 L243 442 L243 148 L241 106 C239 70 227 42 210 26 Z" fill="url(#hull)" stroke="#5b8cff" stroke-width="1.5"/>
+          <path d="M186 466 L234 466 L231 487 L189 487 Z" fill="#131f3a" stroke="#4a6db3" stroke-width="1.2"/>
+          <path d="M210 366 L216 440 L210 463 L204 440 Z" fill="#182444" stroke="#5b8cff" stroke-width="1.1"/>
+          <rect x="185" y="150" width="50" height="270" rx="4" fill="none" stroke="#33507f" stroke-width="1"/>
+          <line x1="210" y1="150" x2="210" y2="420" stroke="#33507f" stroke-width=".8" stroke-dasharray="4 3"/>
+          <g stroke="#26355c" stroke-width=".7">
+            <line x1="185" y1="195" x2="235" y2="195"/><line x1="185" y1="240" x2="235" y2="240"/>
+            <line x1="185" y1="285" x2="235" y2="285"/><line x1="185" y1="330" x2="235" y2="330"/>
+            <line x1="185" y1="375" x2="235" y2="375"/>
+          </g>
+          <path d="M196 66 L204 60 M224 66 L216 60" stroke="#3fd6ff" stroke-width="1.6" opacity=".85"/>
+          <circle cx="196" cy="50" r="1.6" fill="#3fd6ff" opacity=".7"/>
+          <circle cx="224" cy="50" r="1.6" fill="#3fd6ff" opacity=".7"/>
+          <g fill="none" stroke-width="1.5" filter="url(#glow)">
+            <path class="flow" d="M196 176 L196 206 L194 234" stroke="#3fd6ff"/>
+            <path class="flow" d="M210 176 L210 204 L226 222 L226 234" stroke="#ffb02e" style="animation-delay:-.4s"/>
+            <path class="flow" d="M224 176 L224 194 L210 212 L210 284" stroke="#ff5ad1" style="animation-delay:-.8s"/>
+            <path class="flow" d="M194 246 L194 324" stroke="#3fd6ff" style="animation-delay:-.2s"/>
+            <path class="flow" d="M226 246 L226 324" stroke="#ffb02e" style="animation-delay:-.6s"/>
+            <path class="flow" d="M210 296 L210 370" stroke="#ff5ad1" style="animation-delay:-1s"/>
+            <path class="flow" d="M194 336 L194 400 L198 426" stroke="#3fd6ff" style="animation-delay:-.3s"/>
+            <path class="flow" d="M226 336 L226 400 L222 426" stroke="#ffb02e" style="animation-delay:-.7s"/>
+            <path class="flow" d="M210 382 L210 432" stroke="#ff5ad1" style="animation-delay:-1.1s"/>
+          </g>
+          <g filter="url(#glow)">
+            <circle class="busnode" cx="196" cy="172" r="3.6" fill="#3fd6ff"/>
+            <circle class="busnode" cx="210" cy="172" r="3.6" fill="#ffb02e" style="animation-delay:-.8s"/>
+            <circle class="busnode" cx="224" cy="172" r="3.6" fill="#ff5ad1" style="animation-delay:-1.6s"/>
+            <circle class="busnode" cx="194" cy="240" r="4.6" fill="#3fd6ff" style="animation-delay:-.4s"/>
+            <circle class="busnode" cx="226" cy="240" r="4.6" fill="#ffb02e" style="animation-delay:-1.2s"/>
+            <circle class="busnode" cx="210" cy="290" r="4.6" fill="#ff5ad1" style="animation-delay:-2s"/>
+            <circle class="busnode" cx="194" cy="330" r="4.6" fill="#3fd6ff" style="animation-delay:-.9s"/>
+            <circle class="busnode" cx="226" cy="330" r="4.6" fill="#ffb02e" style="animation-delay:-1.7s"/>
+            <circle class="busnode" cx="210" cy="376" r="4.6" fill="#ff5ad1" style="animation-delay:-.2s"/>
+            <circle class="busnode" cx="198" cy="430" r="3.4" fill="#35f19c" style="animation-delay:-.5s"/>
+            <circle class="busnode" cx="210" cy="437" r="3.4" fill="#35f19c" style="animation-delay:-1.3s"/>
+            <circle class="busnode" cx="222" cy="430" r="3.4" fill="#35f19c" style="animation-delay:-2.1s"/>
+          </g>
+          <g font-family="IBM Plex Mono,monospace" font-size="8.5" fill="#94a1c2">
+            <text x="188" y="160">FC1</text><text x="204" y="148">FC2</text><text x="228" y="160">FC3</text>
+            <text x="160" y="243" fill="#3fd6ff">MNA</text><text x="240" y="243" fill="#ffb02e">MNB</text><text x="222" y="293" fill="#ff5ad1">MNC</text>
+            <text x="158" y="333" fill="#3fd6ff">AC1</text><text x="240" y="333" fill="#ffb02e">AC2</text><text x="222" y="379" fill="#ff5ad1">AC3</text>
+            <text x="186" y="458" fill="#35f19c">ESS 1BC·2CA·3AB</text>
+          </g>
+          <text x="210" y="520" text-anchor="middle" fill="#5d6a8c" font-family="IBM Plex Mono,monospace" font-size="8" letter-spacing="2">JSC-48027 · ELECTRICAL POWER SYSTEM · LOSS-TABLE GRAPH</text>
+        </svg>
+      </div>
+      <div class="op-readouts">
+        <div class="g"><b>3 / 3</b>MAIN BUSES</div>
+        <div class="c"><b>9 / 9</b>AC PHASES</div>
+        <div class="a"><b>AUTO</b>ESS CROSS-TIES</div>
+      </div>
+    </div>
 
-      <div class="metrics-strip" aria-label="Measured project benchmarks">
-        <div class="metric-card">
-          <div class="metric-value">2.2 MB <span class="metric-subval">/ 60 MB RAM</span></div>
-          <div class="metric-label">11× lighter in memory than Kuzu (687 MB) on this fault graph</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" id="metric-graph">3,484 <span class="metric-subval">nodes · 6,179 edges</span></div>
-          <div class="metric-label">120 bus-loss tables, 725 canonical signals, 179 supply links</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" id="metric-latency">&lt; 30 ms</div>
-          <div class="metric-label">End-to-end alarm resolution, ranking, differential &amp; blast radius</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value">100% <span class="metric-subval">page-cited</span></div>
-          <div class="metric-label">99.3–99.9% parser agreement vs independent PDF text extraction</div>
+    <div class="stats">
+      <div class="stat rv" style="--sc:var(--amber)">
+        <div class="sv"><span id="statPack">2.2</span><small> MB</small></div>
+        <div class="sl">Embedded `.rl` store</div>
+        <div class="sn">≈60 MB engine peak · <b style="color:var(--amber)">11× lighter</b> than Kuzu (687 MB) on this graph · <span id="statGz">143 KB</span> web pack</div>
+      </div>
+      <div class="stat rv" style="--sc:var(--cyan)">
+        <div class="sv"><span id="statNodes">3,484</span><small> nodes</small></div>
+        <div class="sl">Deterministic fault graph</div>
+        <div class="sn"><span id="statEdges">6,179</span> edges · <span id="statTables">120</span> bus-loss tables · <span id="statSignals">725</span> signals · <span id="statSupplies">179</span> supply links</div>
+      </div>
+      <div class="stat rv" style="--sc:var(--green)">
+        <div class="sv"><span id="statMs">—</span><small> ms</small></div>
+        <div class="sl">End-to-end diagnosis</div>
+        <div class="sn">Lookup · F1 ranking · differential · blast radius — measured live in Relate WASM</div>
+      </div>
+      <div class="stat rv" style="--sc:var(--magenta)">
+        <div class="sv">100<small>% cited</small></div>
+        <div class="sl">Every fact → manual page</div>
+        <div class="sn">99.3–99.9% parser agreement vs independent PDF text extraction</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="strip" role="status">
+    <b>RELATE 1.6.0 WASM</b><span class="sep">/</span>
+    <span>GRAPH <b id="stripGraph">LOADING…</b></span><span class="sep">/</span>
+    <span class="ro">● READ-ONLY BY CONSTRUCTION</span><span class="sep">/</span>
+    <span>SESSION QUERIES <span class="q" id="stripQueries">0</span></span><span class="sep">/</span>
+    <span>JSC-48027 REV F (2004)</span><span class="sep">/</span>
+    <span>ZERO BACKEND · NO API KEYS</span>
+  </div>
+
+  <!-- WORKSPACE 01: DIAGNOSE -->
+  <section class="workspace on" id="ws-diagnose" role="tabpanel" aria-labelledby="tab-diagnose">
+    <div class="ws-head"><span class="ws-num">01</span><h2 class="ws-title">Alarm Flood Diagnosis</h2></div>
+    <p class="ws-desc">
+      Select an anomaly scenario or compose your own alarm stream. Alarms match against canonical Shuttle signals via Relate BM25 (<code>signal_fts</code>), rank candidate buses (<code>F1</code>), find disambiguating checks, and trace downstream impact.
+    </p>
+
+    <div class="scenarios" id="scenarioCards"></div>
+
+    <div class="panel composer" style="--pc:var(--red)">
+      <div class="p-head">
+        <span class="p-title">Alarm Stream</span>
+        <span class="p-tag">COMPOSE</span>
+        <span class="p-tag" id="alarmCount" style="--pc:var(--red)">0 ACTIVE</span>
+      </div>
+      <div class="p-body">
+        <div class="chips" id="alarmChips"></div>
+        <div class="compose-row">
+          <div class="alarm-field">
+            <input id="alarmInput" type="text" autocomplete="off" spellcheck="false" placeholder="Add an alarm or telemetry symptom — e.g. 'hyd qty 2', 'AC1 phase A volts', 'cab dp/dt'…" aria-label="Add an alarm or telemetry symptom">
+            <div class="suggest" id="suggestBox" role="listbox"></div>
+          </div>
+          <button type="button" class="btn btn-amber" id="addBtn">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3v10M3 8h10"/></svg>
+            Add &amp; Diagnose
+          </button>
+          <button type="button" class="btn btn-red" id="clearBtn">Clear</button>
         </div>
       </div>
-    </section>
+    </div>
 
-    <section class="console" aria-label="Interactive FDIR workspace">
-      <div class="tablist" role="tablist" aria-label="FDIR console views">
-        <button type="button" role="tab" id="tab-diagnose" aria-selected="true" tabindex="0">
-          Alarm Flood Diagnosis
-        </button>
-        <button type="button" role="tab" id="tab-whatif" aria-selected="false" tabindex="-1">
-          Two-Failure What-If Cascade
-        </button>
-        <button type="button" role="tab" id="tab-cypher" aria-selected="false" tabindex="-1">
-          Read-Only Cypher Console
-        </button>
-      </div>
+    <div class="callout" id="srcCallout" hidden></div>
+    <div class="timing" id="timingStrip" hidden></div>
 
-      <!-- TAB 1: DIAGNOSE -->
-      <div id="panel-diagnose" role="tabpanel" aria-labelledby="tab-diagnose" tabindex="0">
-        <div class="panel-body">
-          <div class="section-head">
-            <div>
-              <h2>1. Select an anomaly scenario or compose your own alarm stream</h2>
-              <p class="muted">Alarms match against canonical Shuttle signals, rank candidate buses (F1), find disambiguating checks, and trace downstream impact.</p>
-            </div>
+    <div class="empty" id="emptyState">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#5d6a8c" stroke-width="1.6">
+        <path d="M24 4 L44 40 H4 Z"/>
+        <path d="M24 18v10" stroke="#ffb02e" stroke-width="2.4"/>
+        <circle cx="24" cy="33.5" r="1.6" fill="#ffb02e" stroke="none"/>
+      </svg>
+      <div class="t">Awaiting Relate WASM / Alarm Stream</div>
+      <p id="emptyMsg">Booting Relate 1.6.0 WebAssembly and loading the NASA JSC-48027 fault graph…</p>
+      <button type="button" class="btn btn-ghost btn-sm" id="emptyLoad" disabled>Load STS-93 Real Flight Replay</button>
+    </div>
+
+    <div id="resultsWrap" hidden>
+      <div class="grid-2">
+        <div class="panel" style="--pc:var(--green)">
+          <div class="p-head">
+            <span class="p-title">Signal Grounding</span>
+            <span class="p-tag" id="searchModeTag">RELATE FULLTEXT · BM25</span>
           </div>
-
-          <div class="scenario-grid" id="scenario-grid" role="group" aria-label="Preset fault scenarios"></div>
-
-          <div id="scenario-banner" class="callout callout-info" hidden></div>
-
-          <div class="alarm-composer">
-            <div class="chips" id="alarm-chips" aria-label="Active alarms"></div>
-            <form id="alarm-form" class="alarm-input-row">
-              <label class="sr-only" for="alarm-input">Add an alarm or telemetry symptom</label>
-              <input id="alarm-input" list="signal-datalist" type="text" placeholder="Type an alarm (e.g. 'hyd qty 2', 'AC1 phase A volts', 'cab dp/dt')…" autocomplete="off">
-              <datalist id="signal-datalist"></datalist>
-              <button type="submit" class="btn btn-primary">Add &amp; Diagnose</button>
-              <button type="button" id="btn-clear-alarms" class="btn btn-ghost">Clear</button>
-            </form>
-          </div>
-
-          <div id="diag-loading" class="loading-box">Waiting for Relate WASM to load the Shuttle fault graph…</div>
-
-          <div id="diag-results" hidden>
-            <div class="timing-bar" id="diag-timings"></div>
-
-            <div class="subcard">
-              <h3>Signal Grounding <span class="badge badge-muted" id="search-mode-badge">BM25</span></h3>
-              <div id="signal-matches" class="signal-match-list"></div>
-            </div>
-
-            <div class="two-col">
-              <div class="subcard">
-                <div class="subcard-head">
-                  <h3>Candidate Bus Losses <span class="badge badge-cyan">F1 ranking</span></h3>
-                </div>
-                <div id="candidates-list" class="candidates-list"></div>
-                <div id="upstream-callout" class="callout callout-amber" hidden></div>
-                <div id="close-score-note" class="inline-note" hidden></div>
-              </div>
-
-              <div class="subcard">
-                <div class="subcard-head">
-                  <h3>Interactive Fault Subgraph</h3>
-                  <div class="legend" aria-label="Graph legend">
-                    <span class="leg"><i class="dot dot-up"></i>Upstream</span>
-                    <span class="leg"><i class="dot dot-top"></i>Top Bus</span>
-                    <span class="leg"><i class="dot dot-sig"></i>Observed</span>
-                    <span class="leg"><i class="dot dot-fed"></i>Fed Bus</span>
-                    <span class="leg"><i class="dot dot-eq"></i>Lost Equip</span>
-                  </div>
-                </div>
-                <div class="graph-wrap">
-                  <svg id="fault-svg" viewBox="0 0 760 400" role="img" aria-label="Fault isolation graph"></svg>
-                </div>
-                <div id="graph-inspector" class="graph-inspector">Hover or click any node or edge in the diagram to inspect its NASA page citation.</div>
-              </div>
-            </div>
-
-            <div class="two-col">
-              <div class="subcard">
-                <h3>What to Check Next <span class="badge badge-muted">differential checks</span></h3>
-                <p class="muted small">Unseen signals predicted by only one top candidate. Confirming one separates the rivals.</p>
-                <div id="differential-list" class="diff-list"></div>
-
-                <h3 class="mt-lg">Why the Top Bus Fits</h3>
-                <div id="explain-list" class="explain-list"></div>
-              </div>
-
-              <div class="subcard">
-                <div class="subcard-head">
-                  <h3>Blast Radius: Lost Equipment &amp; Feeds</h3>
-                  <label class="sr-only" for="equip-filter">Filter equipment or panel</label>
-                  <input id="equip-filter" class="filter-input" type="search" placeholder="Filter panel or item…">
-                </div>
-                <div id="feeds-list" class="feeds-list"></div>
-                <div id="equipment-summary" class="inline-note"></div>
-                <div class="table-scroll">
-                  <table class="data-table" id="equipment-table">
-                    <thead>
-                      <tr><th>Panel</th><th>Equipment Lost</th><th>NASA Page</th></tr>
-                    </thead>
-                    <tbody></tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          </div>
+          <div class="p-body" id="groundBody"></div>
         </div>
-      </div>
-
-      <!-- TAB 2: TWO-FAILURE WHAT-IF -->
-      <div id="panel-whatif" role="tabpanel" aria-labelledby="tab-whatif" hidden="until-found">
-        <div class="panel-body">
-          <div class="section-head">
-            <div>
-              <h2>Two-Failure Cascade &amp; Redundancy Analysis</h2>
-              <p class="muted">Follows NASA's stated <code>SUPPLIES</code> links ("Includes …", "Bus pwr") and multi-feed redundancy (<code>FEEDS</code>) to a fixpoint — exposing buses lost <strong>only when failures combine</strong>.</p>
-            </div>
+        <div class="panel" style="--pc:var(--amber)">
+          <div class="p-head">
+            <span class="p-title">Candidate Bus Losses</span>
+            <span class="p-tag">F1 RANKING</span>
+            <span class="p-tag" style="--pc:var(--dim)">CLICK TO FOCUS</span>
           </div>
-
-          <div class="preset-row" id="whatif-presets">
-            <button type="button" class="btn btn-chip active" data-fail="MNA DA1,MNB DA2">MNA DA1 + MNB DA2</button>
-            <button type="button" class="btn btn-chip" data-fail="MNA FPC1,MNB FPC2">MNA FPC1 + MNB FPC2</button>
-            <button type="button" class="btn btn-chip" data-fail="AC1,AC2">AC1 + AC2</button>
-            <button type="button" class="btn btn-chip" data-fail="MNA DA1">Single: MNA DA1 only</button>
-          </div>
-
-          <form id="whatif-form" class="whatif-controls">
-            <div class="select-group">
-              <label for="fail-bus-1">Primary failed bus</label>
-              <select id="fail-bus-1"></select>
-            </div>
-            <div class="select-group">
-              <label for="fail-bus-2">Second failed bus (optional)</label>
-              <select id="fail-bus-2"></select>
-            </div>
-            <button type="submit" class="btn btn-primary">Trace Cascade</button>
-          </form>
-
-          <div id="whatif-results" hidden>
-            <div class="whatif-kpis" id="whatif-kpis"></div>
-            <div id="only-together-box" class="callout callout-red" hidden></div>
-
-            <div class="two-col">
-              <div class="subcard">
-                <h3>Round-by-Round Propagation</h3>
-                <div id="whatif-rounds" class="rounds-list"></div>
-              </div>
-              <div class="subcard">
-                <h3>Still Powered (Reduced Redundancy)</h3>
-                <p class="muted small">Multi-feed buses that lose one or more supplies yet retain at least one live feed.</p>
-                <div id="whatif-partial" class="partial-list"></div>
-              </div>
-            </div>
-
-            <p class="inline-note mt-md">
-              Modeling caveat: <code>SUPPLIES</code> includes only links stated in JSC-48027 ("Includes …" titles and "&lt;bus&gt; Bus pwr" items). "Includes all MNA/MNB sub–buses" is read as every <code>MNA/MNB &lt;location&gt;</code> table, including <code>R1A1</code>.
-            </p>
-          </div>
+          <div class="p-body" id="candBody" style="padding:6px 10px"></div>
         </div>
       </div>
 
-      <!-- TAB 3: READ-ONLY CYPHER CONSOLE -->
-      <div id="panel-cypher" role="tabpanel" aria-labelledby="tab-cypher" hidden="until-found">
-        <div class="panel-body">
-          <div class="section-head">
-            <div>
-              <h2>Read-Only Cypher Console (Relate 1.6.0 WASM)</h2>
-              <p class="muted">Every query executes directly inside Relate WASM with <code>{ readOnly: true }</code>. Mutating queries are rejected by the engine.</p>
+      <div class="grid-sub">
+        <div class="panel sg-wrap" style="--pc:var(--cyan)">
+          <div class="p-head">
+            <span class="p-title">Interactive Fault Subgraph</span>
+            <div class="sg-toolbar">
+              <button type="button" class="sg-btn" id="sgZoomOut" title="Zoom out">−</button>
+              <button type="button" class="sg-btn" id="sgZoomIn" title="Zoom in">+</button>
+              <button type="button" class="sg-btn" id="sgFit" title="Fit view">FIT</button>
+              <button type="button" class="sg-btn on" id="sgLabels" title="Toggle labels">LABELS</button>
+              <button type="button" class="sg-btn" id="sgExport" title="Download current subgraph as SVG">⤓ SVG</button>
             </div>
           </div>
+          <svg id="subgraphSvg" viewBox="0 0 920 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Interactive fault isolation subgraph"></svg>
+          <div class="sg-legend">
+            <span><i style="background:var(--amber)"></i>UPSTREAM</span>
+            <span><i style="background:var(--red)"></i>FOCUSED BUS</span>
+            <span><i style="background:var(--green)"></i>OBSERVED</span>
+            <span><i style="background:var(--cyan)"></i>FED BUS</span>
+            <span><i style="background:var(--magenta)"></i>LOST EQUIP</span>
+            <span><i style="background:var(--violet)"></i>RIVAL</span>
+          </div>
+          <div class="sg-hint">Drag to pan · scroll to zoom · hover or click any node or edge to inspect its NASA page citation.</div>
+        </div>
 
-          <div class="preset-row" id="cypher-presets"></div>
-
-          <form id="cypher-form" class="cypher-form">
-            <label class="sr-only" for="cypher-input">Cypher query</label>
-            <textarea id="cypher-input" rows="5" spellcheck="false"></textarea>
-            <div class="cypher-actions">
-              <button type="submit" class="btn btn-primary">Execute Read-Only</button>
-              <span class="muted small" id="cypher-meta">Ctrl/Cmd + Enter to run</span>
+        <div class="panel inspector" style="--pc:var(--violet)">
+          <div class="p-head"><span class="p-title">Node Inspector</span><span class="p-tag">CITATION</span></div>
+          <div class="p-body" id="sgInspector">
+            <div class="insp-empty">
+              // awaiting selection<br><br>
+              Hover any node or edge in the subgraph to preview its provenance.<br><br>
+              Click to pin it here with the exact JSC-48027 page citation.
             </div>
-          </form>
+          </div>
+        </div>
+      </div>
 
-          <div id="cypher-error" class="callout callout-red" hidden></div>
-          <div class="table-scroll mt-md" id="cypher-table-wrap" hidden>
-            <table class="data-table" id="cypher-table">
-              <thead></thead>
-              <tbody></tbody>
+      <div class="grid-2">
+        <div class="panel" style="--pc:var(--green)">
+          <div class="p-head"><span class="p-title">What to Check Next</span><span class="p-tag">DIFFERENTIAL CHECKS</span></div>
+          <div class="p-body">
+            <p class="p-note">Unseen signals predicted by only one top candidate. Confirming one separates the rivals — click a check to report it as observed.</p>
+            <div id="diffBody"></div>
+          </div>
+        </div>
+        <div class="panel" style="--pc:var(--cyan)">
+          <div class="p-head"><span class="p-title">Why the Focused Bus Fits</span><span class="p-tag">EXPLAIN</span></div>
+          <div class="p-body" id="whyBody"></div>
+        </div>
+      </div>
+
+      <div class="panel" style="--pc:var(--red)">
+        <div class="p-head">
+          <span class="p-title">Blast Radius: Lost Equipment &amp; Feeds</span>
+          <span class="p-tag">IMPACT</span>
+          <button type="button" class="sg-btn" id="blastCsv" style="margin-left:auto" title="Download equipment list as CSV">⤓ CSV</button>
+        </div>
+        <div class="p-body">
+          <div class="blast-tools">
+            <input id="blastFilter" type="text" placeholder="Filter equipment or panel…" aria-label="Filter equipment or panel">
+            <span class="blast-count" id="blastCount"></span>
+          </div>
+          <div class="tbl-wrap">
+            <table class="data">
+              <thead><tr><th style="width:90px">Panel</th><th>Equipment Lost</th><th style="width:110px">NASA Page</th></tr></thead>
+              <tbody id="blastBody"></tbody>
             </table>
           </div>
+          <div class="fed-row" id="fedRow"></div>
         </div>
       </div>
-    </section>
-  </main>
+    </div>
+  </section>
 
-  <footer class="footer container">
-    <div class="footer-card">
-      <div>
-        <h3>Proven here vs. what would come next</h3>
-        <p class="muted small">
-          <strong>Proven:</strong> A <strong>2.2 MB</strong> single-file Relate graph built deterministically from NASA JSC-48027 (Rev F) that performs on-the-fly fault isolation, disambiguating sensor selection, and multi-hop cascade tracing in milliseconds — sized for edge/onboard budgets (<strong>60 MB</strong> peak engine RAM vs 687 MB in Kuzu; tested under 1-CPU / 1-GB Linux Docker limits).
-        </p>
-        <p class="muted small">
-          <strong>Not yet built:</strong> Does not execute recovery steps (the manual's <code>ACTIONS</code> and flowchart procedures are unparsed), has no live spacecraft telemetry or switch-state loop (<code>INDICATES_IF</code>), and has not been benchmarked on flight-qualified hardware. Because Relate retains freed memory across close calls, onboard deployments should run tasks in short-lived processes.
-        </p>
+  <!-- WORKSPACE 02: CASCADE -->
+  <section class="workspace" id="ws-cascade" role="tabpanel" aria-labelledby="tab-cascade" hidden>
+    <div class="ws-head"><span class="ws-num">02</span><h2 class="ws-title">Two-Failure Cascade &amp; Redundancy</h2></div>
+    <p class="ws-desc">
+      Follows NASA's stated <code>SUPPLIES</code> links (“Includes …”, “Bus pwr”) and multi-feed redundancy (<code>FEEDS</code>) to a fixpoint inside Relate WASM — exposing buses lost <b style="color:var(--magenta)">only when failures combine</b>.
+    </p>
+
+    <div class="casc-presets" id="cascPresets"></div>
+
+    <div class="panel" style="--pc:var(--magenta)">
+      <div class="p-head">
+        <span class="p-title">Failure Injection</span>
+        <span class="p-tag">WHAT-IF</span>
+        <span class="p-tag" style="--pc:var(--dim)">128 BUS NODES</span>
       </div>
-      <div class="footer-links">
-        <a href="https://github.com/xandie985/otfsat" target="_blank" rel="noopener noreferrer">Repository</a>
-        <a href="https://github.com/xandie985/otfsat/blob/main/docs/04-fdir-prototype.md" target="_blank" rel="noopener noreferrer">FDIR Evaluation</a>
-        <a href="https://github.com/xandie985/otfsat/blob/main/docs/02-metrics-audit.md" target="_blank" rel="noopener noreferrer">Metrics &amp; Docker Audit</a>
-        <a href="https://relatedb.ai" target="_blank" rel="noopener noreferrer">Relate DB</a>
+      <div class="p-body">
+        <div class="casc-controls">
+          <div class="sel-field"><label for="cascA">Primary failed bus</label><select id="cascA"></select></div>
+          <div class="sel-field"><label for="cascB">Second failed bus (optional)</label><select id="cascB"></select></div>
+          <button type="button" class="btn btn-amber" id="cascRun">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 8h3l2-4.5L10 12l2-4h2"/></svg>
+            Trace Cascade
+          </button>
+          <button type="button" class="btn btn-ghost" id="cascReset">Reset</button>
+        </div>
       </div>
     </div>
-  </footer>
 
-  <script type="module" src="./app.js"></script>
+    <div id="cascResults" hidden>
+      <div class="casc-summary" style="margin-top:18px">
+        <div class="cs" style="--cc:var(--red)"><div class="v" id="csLost">0</div><div class="l">Buses down</div></div>
+        <div class="cs" style="--cc:var(--amber)"><div class="v" id="csRounds">0</div><div class="l">Rounds to fixpoint</div></div>
+        <div class="cs" style="--cc:var(--magenta)"><div class="v" id="csEquip">0</div><div class="l">Equipment items lost</div></div>
+        <div class="cs" style="--cc:var(--green)"><div class="v" id="csSignals">0</div><div class="l">Expected signals</div></div>
+      </div>
+
+      <div class="only-together" id="onlyTogetherBox" hidden></div>
+
+      <div class="grid-2">
+        <div class="panel" style="--pc:var(--red)">
+          <div class="p-head">
+            <span class="p-title">Round-by-Round Propagation</span>
+            <span class="p-tag">FIXPOINT</span>
+            <button type="button" class="sg-btn" id="cascCopy" style="margin-left:auto" title="Copy cascade report">⧉ REPORT</button>
+          </div>
+          <div class="p-body"><div class="rounds" id="cascRounds"></div></div>
+        </div>
+
+        <div>
+          <div class="panel" style="--pc:var(--green)">
+            <div class="p-head"><span class="p-title">Still Powered</span><span class="p-tag">REDUCED REDUNDANCY</span></div>
+            <div class="p-body">
+              <p class="p-note">Multi-feed buses that lose one or more supplies yet retain at least one live feed.</p>
+              <div id="cascStill"></div>
+            </div>
+          </div>
+
+          <details class="equip-lost" id="cascEquipWrap">
+            <summary>Equipment lost across the cascade — <b id="cascEquipCt">0</b> items (first 400 shown) · expand</summary>
+            <div class="tbl-wrap">
+              <table class="data">
+                <thead><tr><th>Equipment</th><th style="width:130px">Source Bus</th><th style="width:100px">NASA Page</th></tr></thead>
+                <tbody id="cascEquipBody"></tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div class="caveat">
+        <b>Modeling caveat:</b> <code>SUPPLIES</code> includes only links stated in JSC-48027 (“Includes …” titles and “&lt;bus&gt; Bus pwr” items). “Includes all MNA/MNB sub-buses” is read as every <code>MNA/MNB &lt;location&gt;</code> table, including <code>R1A1</code>.
+      </div>
+    </div>
+  </section>
+
+  <!-- WORKSPACE 03: CYPHER -->
+  <section class="workspace" id="ws-cypher" role="tabpanel" aria-labelledby="tab-cypher" hidden>
+    <div class="ws-head"><span class="ws-num">03</span><h2 class="ws-title">Read-Only Cypher Console</h2></div>
+    <p class="ws-desc">
+      Every query executes directly inside <b>Relate 1.6.0 WebAssembly</b> with <code>{ readOnly: true }</code>. Mutating queries are rejected by the engine — try the blocked write test.
+    </p>
+
+    <div class="cy-samples" id="cySamples"></div>
+
+    <div class="editor">
+      <div class="ed-top"><span>CYPHER QUERY</span><span class="ro-badge">{ readOnly: true }</span></div>
+      <div class="ed-body">
+        <div class="ed-lines" id="cyLines">1</div>
+        <div class="ed-stack">
+          <pre id="cyHighlight" aria-hidden="true"></pre>
+          <textarea id="cyEditor" spellcheck="false" autocomplete="off" aria-label="Cypher query editor"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <div class="cy-runrow">
+      <button type="button" class="btn btn-amber" id="cyRun">
+        <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5v11l9-5.5-9-5.5z"/></svg>
+        Execute Read-Only
+      </button>
+      <span class="cy-hint"><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to run</span>
+      <button type="button" class="btn btn-ghost btn-sm" id="cyCsv" disabled style="margin-left:auto">⤓ Export CSV</button>
+    </div>
+
+    <div class="cy-status" id="cyStatus" hidden></div>
+    <div class="tbl-wrap" id="cyResultWrap" hidden style="max-height:440px">
+      <table class="data"><thead id="cyResultHead"></thead><tbody id="cyResultBody"></tbody></table>
+    </div>
+    <div class="cy-error" id="cyError" hidden></div>
+    <div class="cy-history" id="cyHistory"></div>
+
+    <div class="schema">
+      <div class="sc-card">
+        <div class="sc-t">NODE LABELS</div>
+        <div class="sc-row"><b>:Bus</b><span id="scBusCt">128 nodes</span></div>
+        <div class="sc-row"><b>:Signal</b><span id="scSigCt">725 nodes</span></div>
+        <div class="sc-row"><b>:Indication</b><span id="scIndCt">936 nodes</span></div>
+        <div class="sc-row"><b>:Equipment</b><span id="scEqCt">1,695 nodes</span></div>
+      </div>
+      <div class="sc-card">
+        <div class="sc-t">RELATIONSHIPS</div>
+        <div class="sc-row"><b>-[:SUPPLIES]-&gt;</b><span id="scSupCt">179 edges</span></div>
+        <div class="sc-row"><b>-[:FEEDS]-&gt;</b><span id="scFedCt">60 edges</span></div>
+        <div class="sc-row"><b>-[:INDICATES]-&gt;</b><span id="scIndRelCt">1,452 edges</span></div>
+        <div class="sc-row"><b>-[:INDICATES_IF]-&gt;</b><span id="scCondCt">369 edges</span></div>
+        <div class="sc-row"><b>-[:POWERS]-&gt;</b><span id="scPowCt">3,183 edges</span></div>
+        <div class="sc-row"><b>-[:OF_SIGNAL]-&gt;</b><span id="scSigRelCt">936 edges</span></div>
+      </div>
+      <div class="sc-card">
+        <div class="sc-t">PROPERTIES &amp; INDEXES</div>
+        <div class="sc-row"><b>.name / .ssr</b><span>Bus key &amp; table #</span></div>
+        <div class="sc-row"><b>.page_label</b><span>JSC-48027 citation</span></div>
+        <div class="sc-row"><b>.basis / .panel</b><span>SUPPLIES &amp; panel code</span></div>
+        <div class="sc-row"><b>signal_fts</b><span>FULLTEXT INDEX (BM25)</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="ft">
+    <div>
+      <h4>Proven Here vs. What Would Come Next</h4>
+      <p>
+        <b>Proven:</b> A <b>2.2 MB</b> single-file Relate graph parsed deterministically from <b>NASA JSC-48027 Rev F (2004)</b> that performs on-the-fly fault isolation, differential sensor selection, and multi-hop cascade tracing in milliseconds — with a small footprint on this graph (<b>60 MB</b> engine peak vs 687 MB for Kuzu, measured natively with Relate 1.5.0; on the larger satellite-catalogue graph Relate used more memory than Kuzu, see docs/findings.md). Parser agreement vs independent text extraction: <b>99.3–99.9%</b>.
+      </p>
+      <p>
+        <b>Not yet built:</b> Does not execute recovery steps (the manual's <code>ACTIONS</code> and flowchart procedures are unparsed), has no live spacecraft telemetry or switch-state loop (<code>INDICATES_IF</code>), and has not run on flight-qualified hardware. Because Relate retains freed memory across close calls, onboard deployments should run tasks in short-lived processes.
+      </p>
+    </div>
+    <div>
+      <h4>References</h4>
+      <ul>
+        <li><a href="https://github.com/xandie985/otfsat" target="_blank" rel="noopener">GitHub Repository (xandie985/otfsat) ↗</a></li>
+        <li><a href="https://github.com/xandie985/otfsat/blob/main/docs/04-fdir-prototype.md" target="_blank" rel="noopener">FDIR Evaluation &amp; Parser Checks ↗</a></li>
+        <li><a href="https://github.com/xandie985/otfsat/blob/main/docs/02-metrics-audit.md" target="_blank" rel="noopener">Metrics &amp; Docker cgroup Audit ↗</a></li>
+        <li><a href="https://ntrs.nasa.gov/search?q=JSC-48027" target="_blank" rel="noopener">JSC-48027 Rev F · NASA NTRS ↗</a></li>
+        <li><a href="https://ntrs.nasa.gov/citations/20210011389" target="_blank" rel="noopener">STS-93 Report (NTRS 20210011389) ↗</a></li>
+        <li><a href="https://relatedb.ai" target="_blank" rel="noopener">Relate Embedded Graph DB ↗</a></li>
+      </ul>
+    </div>
+    <div class="ft-keys">
+      <h4>Console Shortcuts</h4>
+      <div><span>Switch workspace</span><span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span></div>
+      <div><span>Focus alarm input</span><kbd>/</kbd></div>
+      <div><span>Run Cypher query</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd></span></div>
+      <div><span>Close drawer / suggestions</span><kbd>Esc</kbd></div>
+    </div>
+  </div>
+  <div class="ft-bottom">
+    <span class="sig">◆ OTFSAT · ORBITER FAULT TRIAGE</span>
+    <span>RELATE 1.6.0 WASM</span>
+    <span>READ-ONLY BY CONSTRUCTION</span>
+    <span style="margin-left:auto">EVERY FACT → AN EXACT NASA PAGE</span>
+  </div>
+</footer>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Manual and provenance">
+  <div class="dr-head"><span class="t">MANUAL &amp; PROVENANCE</span><button type="button" class="x" id="drawerClose" aria-label="Close">✕</button></div>
+  <div class="dr-body">
+    <h5>Source document</h5>
+    <p><b>NASA JSC-48027, Revision F (2004)</b> — Space Shuttle Orbiter Malfunction Procedures (EPS Bus-Loss Tables, SSR-10 to SSR-148). Each table lists equipment lost and crew indications. OTFSAT parses those tables deterministically and cites every edge back to its exact page.</p>
+    <h5>Embedded graph (live Relate store)</h5>
+    <div class="dr-stat"><span class="k">Bus-loss tables (SSR)</span><span class="v" id="drTables">120</span></div>
+    <div class="dr-stat"><span class="k">Bus nodes (incl. targets)</span><span class="v" id="drBuses">128</span></div>
+    <div class="dr-stat"><span class="k">Canonical signals</span><span class="v" id="drSignals">725</span></div>
+    <div class="dr-stat"><span class="k">Indications</span><span class="v" id="drIndications">936</span></div>
+    <div class="dr-stat"><span class="k">Equipment nodes</span><span class="v" id="drEquip">1,695</span></div>
+    <div class="dr-stat"><span class="k">SUPPLIES links</span><span class="v" id="drSupplies">179</span></div>
+    <div class="dr-stat"><span class="k">FEEDS (redundant) links</span><span class="v" id="drFeeds">60</span></div>
+    <div class="dr-stat"><span class="k">Total nodes / edges</span><span class="v" id="drTotals">3,484 / 6,179</span></div>
+    <div class="dr-stat"><span class="k">Native .rl store / Web pack</span><span class="v" id="drPack">2.2 MB / 143 KB</span></div>
+    <div class="dr-stat"><span class="k">Parser agreement</span><span class="v">99.3–99.9%</span></div>
+    <h5>STS-93 flight note</h5>
+    <p>STS-93 Mission Report <b>NSTS-37425</b> (Sept 1999), flight problem STS-93-V-01, pp. 15, 20–21: AC1 phase A fell from 114 to 21.5 Vac; momentary H2O loop light on C/W panel F7; fuel cell 1 pH sensor self-test.</p>
+    <p><b>Honest caveat:</b> this was a 0.44 s transient, not a sustained bus loss, and the phase-A reading already names the bus. What the graph proves is structural provenance: tying the H2O loop light, loop 2 conditioner, and FC1 pH sensor directly to AC1 A (p. 7–249). SSME engine controllers are in ascent procedures, not this book.</p>
+    <h5>Engine</h5>
+    <p>Queries run inside <b>Relate 1.6.0 WebAssembly</b> with <code>{ readOnly: true }</code>. Mutating statements (CREATE, MERGE, SET, DELETE, DROP) are rejected by the engine itself. Measured engine peak on this graph (native, Relate 1.5.0, docs/04): ≈60 MB vs 687 MB for Kuzu.</p>
+  </div>
+</aside>
+
+<div class="toasts" id="toasts"></div>
+<div id="tooltip" role="tooltip"></div>
+
+<script type="module" src="./app.js"></script>
 </body>
 </html>

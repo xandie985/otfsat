@@ -10,6 +10,11 @@ const QUERIES = {
     RETURN s.name AS signal, score
     ORDER BY score DESC, signal`,
 
+  SIGNAL_PAGES: `
+    UNWIND $sigs AS name
+    OPTIONAL MATCH (:Signal {name: name})<-[:OF_SIGNAL]-(:Indication)<-[r:INDICATES|INDICATES_IF]-(:Bus)
+    RETURN name, min(r.page_label) AS page`,
+
   DIAGNOSE: `
     UNWIND $obs AS o
     MATCH (:Signal {name: o})<-[:OF_SIGNAL]-(:Indication)<-[:INDICATES]-(b:Bus)
@@ -69,12 +74,14 @@ const QUERIES = {
            [s IN supplies | s.page][0] AS page`,
 
   WHATIF_PARTIAL: `
-    MATCH (t:Bus)<-[:FEEDS]-(x:Bus)
+    MATCH (t:Bus)<-[f:FEEDS]-(x:Bus)
     WHERE NOT t.name IN $lost
-    WITH t, collect(x.name) AS supplies
-    WITH t, [s IN supplies WHERE s IN $lost] AS gone, [s IN supplies WHERE NOT s IN $lost] AS left
+    WITH t, collect({name: x.name, page: f.page_label}) AS supplies
+    WITH t, [s IN supplies WHERE s.name IN $lost | s.name] AS gone,
+            [s IN supplies WHERE NOT s.name IN $lost | s.name] AS left,
+            [s IN supplies | s.page][0] AS page
     WHERE size(gone) > 0
-    RETURN t.name AS bus, gone, left ORDER BY bus`,
+    RETURN t.name AS bus, gone, left, page ORDER BY bus`,
 
   WHATIF_TOTALS: `
     MATCH (b:Bus) WHERE b.name IN $lost
@@ -83,11 +90,18 @@ const QUERIES = {
     UNWIND $lost AS n
     OPTIONAL MATCH (:Bus {name: n})-[:INDICATES]->(:Indication)-[:OF_SIGNAL]->(s:Signal)
     RETURN size(eq) AS equipment, count(DISTINCT s) AS signals`,
+
+  WHATIF_EQUIP_LIST: `
+    MATCH (b:Bus)-[r:POWERS]->(e:Equipment)
+    WHERE b.name IN $lost
+    RETURN DISTINCT e.name AS equipment, b.name AS via, r.page_label AS page
+    ORDER BY equipment, via
+    LIMIT 400`,
 };
 
 let db = null;
 let hasFulltext = false;
-let fallbackSignals = null; // built only if WASM SEARCH is unavailable
+let fallbackSignals = null;
 
 function fulltextQuery(text) {
   const normalized = String(text || "").replace(
@@ -162,6 +176,16 @@ function lookupSignal(text, k = 5) {
   return fallbackSignals(q, k);
 }
 
+function lookupWithPages(text, k = 8) {
+  const hits = lookupSignal(text, k);
+  if (!hits.length) return [];
+  const sigs = hits.map((h) => h.signal);
+  const pageMap = new Map(
+    queryRows(QUERIES.SIGNAL_PAGES, { sigs }).map((r) => [r.name, r.page])
+  );
+  return hits.map((h) => ({ ...h, page: pageMap.get(h.signal) || null }));
+}
+
 function resolveAlarms(alarms) {
   return alarms.map((typed) => {
     const hits = lookupSignal(typed, 2);
@@ -173,15 +197,34 @@ function resolveAlarms(alarms) {
   });
 }
 
-function buildDiagnosisGraph(cands, obs, explainedByUpstream, impactFeeds) {
-  if (!cands.length) return { nodes: [], edges: [] };
-  const top = cands[0];
+function busDetailsMap(names) {
+  if (!names.length) return new Map();
+  const rows = queryRows(
+    `UNWIND $names AS name
+     MATCH (b:Bus {name: name})
+     OPTIONAL MATCH (b)-[ri:INDICATES]->(:Indication)-[:OF_SIGNAL]->(s:Signal)
+     WITH b, count(DISTINCT s) AS predicts, min(ri.page_label) AS p1
+     OPTIONAL MATCH (b)-[rp:POWERS]->(e:Equipment)
+     WITH b, predicts, p1, count(DISTINCT e) AS powers, min(rp.page_label) AS p2
+     OPTIONAL MATCH (b)-[rf:FEEDS|SUPPLIES]->(:Bus)
+     WITH b, predicts, p1, powers, p2, min(rf.page_label) AS p3
+     RETURN b.name AS name, b.ssr AS ssr, b.first_page AS first_page,
+            predicts, powers, coalesce(p1, p2, p3) AS page`,
+    { names }
+  );
+  return new Map(rows.map((r) => [r.name, r]));
+}
+
+function buildDiagnosisGraph(focusBus, rivals, obs, explainedByUpstream, impactFeeds) {
+  if (!focusBus) return { nodes: [], edges: [] };
+  const cands = [focusBus, ...rivals.filter((r) => r !== focusBus)];
   const nodeMap = new Map();
   const edgeMap = new Map();
 
   const addNode = (id, kind, label, meta = {}) => {
-    if (!nodeMap.has(id)) {
-      nodeMap.set(id, { id, kind, label, ...meta });
+    const prev = nodeMap.get(id);
+    if (!prev || (prev.kind === "bus_cand" && kind === "bus_up")) {
+      nodeMap.set(id, { ...(prev || {}), id, kind, label, ...meta });
     }
   };
   const addEdge = (source, target, type, meta = {}) => {
@@ -191,50 +234,93 @@ function buildDiagnosisGraph(cands, obs, explainedByUpstream, impactFeeds) {
     }
   };
 
-  // 1. Candidate buses + observed signal links
-  const indRows = queryRows(
-    `UNWIND $cands AS cname
-     MATCH (b:Bus {name: cname})-[r:INDICATES]->(i:Indication)-[:OF_SIGNAL]->(s:Signal)
-     WHERE s.name IN $obs
-     RETURN b.name AS bus, b.ssr AS ssr, i.text AS ind, s.name AS sig, r.page_label AS page`,
-    { cands, obs }
-  );
-
-  for (const cname of cands) {
-    addNode(`bus:${cname}`, cname === top ? "bus_top" : "bus_cand", cname, {
-      rank: cands.indexOf(cname) + 1,
-    });
-  }
-
-  for (const r of indRows) {
-    const sid = `sig:${r.sig}`;
-    addNode(sid, "signal", r.sig);
-    addEdge(`bus:${r.bus}`, sid, "INDICATES", {
-      page: r.page,
-      indication: r.ind,
-      highlight: r.bus === top,
-    });
-  }
-
-  // 2. Direct upstream suppliers of top bus + explaining-away supplier if distinct
+  // Fetch metadata for all bus nodes we'll display
   const upRows = queryRows(
     `MATCH (u:Bus)-[r:SUPPLIES]->(b:Bus {name: $top})
      RETURN u.name AS up, r.basis AS basis, r.page_label AS page
      ORDER BY u.name LIMIT 6`,
-    { top }
+    { top: focusBus }
   );
+  const allBusNames = new Set([
+    ...cands,
+    ...upRows.map((r) => r.up),
+    ...impactFeeds.slice(0, 6).map((f) => f.target),
+  ]);
+  for (const u of explainedByUpstream.slice(0, 1)) {
+    for (const nm of u.chain || []) allBusNames.add(nm);
+  }
+  const bMeta = busDetailsMap([...allBusNames]);
+
+  for (const cname of cands) {
+    const bm = bMeta.get(cname) || {};
+    addNode(`bus:${cname}`, cname === focusBus ? "bus_top" : "bus_cand", cname, {
+      rank: cands.indexOf(cname) + 1,
+      ssr: bm.ssr ? `SSR-${bm.ssr}` : null,
+      page: bm.page || null,
+      predicts: bm.predicts || 0,
+      powers: bm.powers || 0,
+    });
+  }
+
+  // 1. Observed signals + INDICATES edges
+  const indRows = queryRows(
+    `UNWIND $cands AS cname
+     MATCH (b:Bus {name: cname})-[r:INDICATES]->(i:Indication)-[:OF_SIGNAL]->(s:Signal)
+     WHERE s.name IN $obs
+     RETURN b.name AS bus, i.text AS ind, s.name AS sig, r.page_label AS page`,
+    { cands, obs }
+  );
+  const sigPages = new Map();
+  const sigBuses = new Map();
+  for (const r of indRows) {
+    if (!sigPages.has(r.sig) && r.page) sigPages.set(r.sig, r.page);
+    if (!sigBuses.has(r.sig)) sigBuses.set(r.sig, new Set());
+    sigBuses.get(r.sig).add(r.bus);
+  }
+  for (const r of indRows) {
+    const sid = `sig:${r.sig}`;
+    addNode(sid, "signal", r.sig, {
+      page: sigPages.get(r.sig) || null,
+      predicted_by: [...(sigBuses.get(r.sig) || [])],
+    });
+    addEdge(`bus:${r.bus}`, sid, "INDICATES", {
+      page: r.page,
+      indication: r.ind,
+      highlight: r.bus === focusBus,
+    });
+  }
+
+  // 2. Direct upstream suppliers of focused bus + explaining-away chains
   for (const r of upRows) {
     const uid = `bus:${r.up}`;
-    addNode(uid, "bus_up", r.up);
-    addEdge(uid, `bus:${top}`, "SUPPLIES", { page: r.page, basis: r.basis, highlight: true });
+    const bm = bMeta.get(r.up) || {};
+    addNode(uid, "bus_up", r.up, {
+      ssr: bm.ssr ? `SSR-${bm.ssr}` : null,
+      page: bm.page || r.page,
+      predicts: bm.predicts || 0,
+      powers: bm.powers || 0,
+    });
+    addEdge(uid, `bus:${focusBus}`, "SUPPLIES", { page: r.page, basis: r.basis, highlight: true });
   }
   for (const u of explainedByUpstream.slice(0, 1)) {
     if (u.chain && u.chain.length >= 2) {
       for (let i = 0; i < u.chain.length - 1; i++) {
         const a = u.chain[i];
         const b = u.chain[i + 1];
-        addNode(`bus:${a}`, i === 0 ? "bus_up" : "bus_cand", a);
-        addNode(`bus:${b}`, b === top ? "bus_top" : "bus_cand", b);
+        const bma = bMeta.get(a) || {};
+        const bmb = bMeta.get(b) || {};
+        addNode(`bus:${a}`, i === 0 ? "bus_up" : "bus_cand", a, {
+          ssr: bma.ssr ? `SSR-${bma.ssr}` : null,
+          page: bma.page || null,
+          predicts: bma.predicts || 0,
+          powers: bma.powers || 0,
+        });
+        addNode(`bus:${b}`, b === focusBus ? "bus_top" : "bus_cand", b, {
+          ssr: bmb.ssr ? `SSR-${bmb.ssr}` : null,
+          page: bmb.page || null,
+          predicts: bmb.predicts || 0,
+          powers: bmb.powers || 0,
+        });
         addEdge(`bus:${a}`, `bus:${b}`, "SUPPLIES", {
           page: (u.pages && u.pages[i]) || u.page,
           highlight: true,
@@ -243,30 +329,37 @@ function buildDiagnosisGraph(cands, obs, explainedByUpstream, impactFeeds) {
     }
   }
 
-  // 3. Redundant FEEDS targets from top bus
+  // 3. Redundant FEEDS targets from focused bus
   for (const f of impactFeeds.slice(0, 6)) {
     const fid = `bus:${f.target}`;
-    addNode(fid, "bus_fed", f.target, { other_supplies: f.other_supplies });
-    addEdge(`bus:${top}`, fid, "FEEDS", { page: f.page });
+    const bm = bMeta.get(f.target) || {};
+    addNode(fid, "bus_fed", f.target, {
+      ssr: bm.ssr ? `SSR-${bm.ssr}` : null,
+      page: bm.page || f.page,
+      other_supplies: f.other_supplies,
+      predicts: bm.predicts || 0,
+      powers: bm.powers || 0,
+    });
+    addEdge(`bus:${focusBus}`, fid, "FEEDS", { page: f.page });
   }
 
-  // 4. Sample lost equipment powered by top bus (kept bounded for visual clarity)
+  // 4. Sample lost equipment powered by focused bus (kept bounded for visual clarity)
   const eqRows = queryRows(
     `MATCH (b:Bus {name: $top})-[r:POWERS]->(e:Equipment)
      RETURN e.name AS name, coalesce(r.panel, '') AS panel, r.page_label AS page
      ORDER BY panel, page, name LIMIT 10`,
-    { top }
+    { top: focusBus }
   );
   for (const r of eqRows) {
     const eid = `eq:${r.name}`;
-    addNode(eid, "equipment", r.name, { panel: r.panel });
-    addEdge(`bus:${top}`, eid, "POWERS", { page: r.page, panel: r.panel });
+    addNode(eid, "equipment", r.name, { panel: r.panel, page: r.page });
+    addEdge(`bus:${focusBus}`, eid, "POWERS", { page: r.page, panel: r.panel });
   }
 
   return { nodes: [...nodeMap.values()], edges: [...edgeMap.values()] };
 }
 
-function runDiagnose(alarms, k = 5) {
+function runDiagnose(alarms, k = 5, focusBus = null) {
   const tStart = performance.now();
   const steps = {};
   const timed = (name, fn) => {
@@ -288,10 +381,14 @@ function runDiagnose(alarms, k = 5) {
       )
     : [];
   const ranked = allRanked.slice(0, k);
-  const top = ranked.length ? ranked[0].bus : null;
-  const cands = ranked.slice(0, 3).map((r) => r.bus);
+  const topCandidate = ranked.length ? ranked[0].bus : null;
+  const focusEntry = (focusBus && allRanked.find((r) => r.bus === focusBus)) || ranked[0] || null;
+  const focus = focusEntry ? focusEntry.bus : null;
 
-  const explain = top ? timed("explain", () => queryRows(QUERIES.EXPLAIN, { bus: top, obs })) : [];
+  const top3 = ranked.slice(0, 3).map((r) => r.bus);
+  const cands = focus && !top3.includes(focus) ? [focus, ...top3.slice(0, 2)] : top3;
+
+  const explain = focus ? timed("explain", () => queryRows(QUERIES.EXPLAIN, { bus: focus, obs })) : [];
 
   let check_next = [];
   if (cands.length > 1) {
@@ -304,14 +401,14 @@ function runDiagnose(alarms, k = 5) {
     });
   }
 
-  const impact = top
+  const impact = focus
     ? timed("impact", () => ({
-        equipment: queryRows(QUERIES.IMPACT_EQUIPMENT, { bus: top }),
-        feeds: queryRows(QUERIES.IMPACT_FEEDS, { bus: top }),
+        equipment: queryRows(QUERIES.IMPACT_EQUIPMENT, { bus: focus }),
+        feeds: queryRows(QUERIES.IMPACT_FEEDS, { bus: focus }),
       }))
     : { equipment: [], feeds: [] };
 
-  const upstream = top ? timed("upstream", () => queryRows(QUERIES.UPSTREAM, { bus: top })) : [];
+  const upstream = focus ? timed("upstream", () => queryRows(QUERIES.UPSTREAM, { bus: focus })) : [];
 
   const hits = new Map(allRanked.map((r) => [r.bus, r]));
   const ups = new Map();
@@ -319,11 +416,11 @@ function runDiagnose(alarms, k = 5) {
     if (!ups.has(u.chain[0])) ups.set(u.chain[0], u);
   }
   const explained_by_upstream = [];
-  if (top && hits.has(top)) {
-    const topHit = hits.get(top).hit;
+  if (focus && hits.has(focus)) {
+    const focusHit = hits.get(focus).hit;
     for (const [uName, uInfo] of ups.entries()) {
       const h = hits.get(uName);
-      if (h && h.hit > topHit) {
+      if (h && h.hit > focusHit) {
         explained_by_upstream.push({
           ...h,
           page: uInfo.pages[0],
@@ -335,13 +432,15 @@ function runDiagnose(alarms, k = 5) {
     explained_by_upstream.sort((a, b) => b.hit - a.hit || b.score - a.score || a.bus.localeCompare(b.bus));
   }
 
-  const graph = buildDiagnosisGraph(cands, obs, explained_by_upstream, impact.feeds);
+  const graph = buildDiagnosisGraph(focus, cands, obs, explained_by_upstream, impact.feeds);
   steps.total = Math.round((performance.now() - tStart) * 10) / 10;
 
   return {
     alarms: resolved,
     observed_signals: obs,
     candidates: ranked,
+    focus: focusEntry,
+    top_bus: topCandidate,
     explain,
     check_next,
     impact,
@@ -408,6 +507,7 @@ function runWhatIf(failed) {
     both.only_together = only_together;
     both.only_together_equipment = extra;
   }
+  both.equipment_rows = queryRows(QUERIES.WHATIF_EQUIP_LIST, { lost: Object.keys(both.lost).sort() });
   both.ms = Math.round((performance.now() - t0) * 10) / 10;
   return both;
 }
@@ -426,7 +526,6 @@ async function initEngine(dataUrl) {
     if (env.error) throw new Error(`Graph load failed: ${env.error}`);
   }
 
-  // Probe whether WASM 1.6.0 supports FULLTEXT INDEX + SEARCH
   try {
     const test = execRO(QUERIES.LOOKUP, { q: "hyd qty 2", k: 2 });
     hasFulltext = test.rows.length > 0;
@@ -438,14 +537,24 @@ async function initEngine(dataUrl) {
     fallbackSignals = buildFallbackBm25(sigs);
   }
 
-  const nodeCount = queryRows("MATCH (n) RETURN count(n) AS n")[0].n;
-  const relCount = queryRows("MATCH ()-[r]->() RETURN count(r) AS n")[0].n;
+  const labelCounts = Object.fromEntries(
+    queryRows("MATCH (n) RETURN labels(n)[0] AS l, count(*) AS c").map((r) => [r.l, r.c])
+  );
+  const relCounts = Object.fromEntries(
+    queryRows("MATCH ()-[r]->() RETURN type(r) AS t, count(*) AS c").map((r) => [r.t, r.c])
+  );
+  const ssrTables = queryRows("MATCH (b:Bus) WHERE b.has_ssr RETURN count(b) AS c")[0].c;
+  const nodeCount = Object.values(labelCounts).reduce((a, b) => a + b, 0);
+  const relCount = Object.values(relCounts).reduce((a, b) => a + b, 0);
   const loadMs = Math.round(performance.now() - t0);
 
   return {
     wasmVersion: "1.6.0",
     nodes: nodeCount,
     relationships: relCount,
+    ssrTables,
+    labelCounts,
+    relCounts,
     loadMs,
     hasFulltext,
   };
@@ -458,8 +567,11 @@ self.onmessage = async ({ data: msg }) => {
       return reply({ ok: true, result: await initEngine(msg.dataUrl) });
     }
     if (!db) throw new Error("Relate WASM is still initializing.");
+    if (msg.type === "lookup") {
+      return reply({ ok: true, result: lookupWithPages(msg.q || "", msg.k || 8) });
+    }
     if (msg.type === "diagnose") {
-      return reply({ ok: true, result: runDiagnose(msg.alarms || [], msg.k || 5) });
+      return reply({ ok: true, result: runDiagnose(msg.alarms || [], msg.k || 5, msg.focusBus || null) });
     }
     if (msg.type === "whatif") {
       return reply({ ok: true, result: runWhatIf(msg.failed || []) });
