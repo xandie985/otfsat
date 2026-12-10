@@ -1,5 +1,7 @@
 # Direction A prototype: alarm → root cause on the Shuttle bus-loss graph (2026-12-05)
 
+*Snapshot note: this document records the initial 2026-12-05 v1 prototype (before adding `Signal` nodes, `SUPPLIES` links, and the "Possible" parser fix). For current committed store counts (`3,477` nodes, `6,172` relationships, `2.2 MB`), see [`README.md`](../README.md) and [`docs/findings.md`](findings.md).*
+
 Question: a set of crew indications appears together. Which single bus loss explains them? The graph comes from NASA's own fault tables, not from a model we invented. Both engines answer the question in Cypher.
 
 Code: `otfsat/loaders/shuttle_mal.py` (parser), `otfsat/fdir.py` (scores, evaluation), `tests/test_shuttle_mal.py`.

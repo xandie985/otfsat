@@ -2,6 +2,13 @@
 
 Newest first. Each entry gives the date, what was found, the evidence, and whether it's **verified** or **unverified**.
 
+## 2026-12-10 · Parser: a value printed slightly above its label split into its own indication
+**The bug.** On three tables a reading's value sits up to 3.7 pt above its label: a 10 pt "↓" and an 8 pt "∼0" next to "Pallet Volts MNA". The line grouper compared each word with the line's *first* word, so "∼0 ↓" became an indication of its own ("∼0 ↓" on MNA DA1, 7–98), or was glued to the line above ("168 PALLET V A: ∼0 ↓" on MNA PPC1, 7–127; a conditional "If ADTA 2 … pwrd: ∼0 ↓" on MNB DA2, 7–129).
+
+**The fix.** Each word is compared with the previous word on the line (still < 3 pt). Rows are 8.7 pt apart, so the chain can't join two rows.
+
+**Checked edge by edge.** Every Bus edge in the old and new store was diffed: only these three tables changed, each now reading "Pallet Volts MNx ∼0 ↓" as printed. Store: 3,484 → 3,477 nodes, 6,179 → 6,172 relationships, 936 → 932 indications, 725 → 722 signals. MNA DA1 lists 117 unconditional alarms (was 118). All tests, the STS-93 replay and the AC2 B second-fault demo give the same answers. **Verified.**
+
 ## 2026-12-10 · Transactions, classify() and SHORTEST in 1.6.0; second-fault diagnosis measured
 **Relate features, checked on a task copy and in the browser build.** **Verified.**
 - **Transactions.** Python `autocommit = False` + `rollback()` and WASM `begin()` / `rollback()` both work. A `SET` is visible inside the transaction and gone after it; the copy's SHA-256 is identical before and after.
@@ -20,7 +27,7 @@ Newest first. Each entry gives the date, what was found, the evidence, and wheth
 | Plain F1 on everything that is on | 0 / 297 (the first failure always wins) |
 | F1 in the degraded state (explained alarms set aside, lost buses excluded) | 248 / 297 (84%) |
 
-Like the sweep, this simulation is drawn from the tables themselves, so it shows the method works, not field accuracy. **Verified.**
+Like the sweep, this simulation is drawn from the tables themselves, so it shows the method works, not field accuracy. Script: `scripts/second_fault_sim.py`, with stable seeds; the first run seeded with Python's `hash()`, which changes per process. Rerun on the store after the line-grouping fix below, with the same result. **Verified.**
 
 ## 2026-12-09 · STS-93 replay from the mission report
 **Source.** STS-93 Space Shuttle Mission Report, NSTS-37425, read from its text layer. Flight problem STS-93-V-01 (pp. 15, 20–21):

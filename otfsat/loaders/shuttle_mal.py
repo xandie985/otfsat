@@ -220,7 +220,9 @@ def _lines(words: Iterable[dict], lo: float, hi: float, top_min: float, top_max:
     ws = sorted((w for w in ws if w not in refs), key=lambda w: (w["top"], w["x0"]))
     out: list[list[dict]] = []
     for w in ws:
-        if out and abs(out[-1][0]["top"] - w["top"]) < 3:
+        # Compare with the previous word, not the line's first: "↓" (10 pt), "∼0" and "Pallet Volts MNA" sit at tops
+        # 98, 100 and 101.7 on one row (7–98). Rows are 8.7 pt apart, so chaining by < 3 pt can't join two rows.
+        if out and abs(out[-1][-1]["top"] - w["top"]) < 3:
             out[-1].append(w)
         else:
             out.append([w])

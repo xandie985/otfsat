@@ -1,26 +1,26 @@
 {
   "source": "NASA JSC-48027 Shuttle Malfunction Procedures, Generic Rev F (2004)",
-  "master_sha256": "1bf66a8fd4d028326148564503d513422f787f34d2cddf5f12b99227058628e6",
+  "master_sha256": "bfecaab563024297ffa129faca959bd7e9c9d9251d597461b142455b8b128ba3",
   "relate_version": "1.6.0",
   "counts": {
     "nodes": {
       "Bus": 128,
       "Equipment": 1695,
-      "Indication": 936,
-      "Signal": 725
+      "Indication": 932,
+      "Signal": 722
     },
     "relationships": {
-      "Bus-INDICATES_IF->Indication": 369,
+      "Bus-INDICATES_IF->Indication": 368,
       "Bus-POWERS->Equipment": 3183,
-      "Bus-INDICATES->Indication": 1452,
+      "Bus-INDICATES->Indication": 1450,
       "Bus-FEEDS->Bus": 60,
       "Bus-SUPPLIES->Bus": 179,
-      "Indication-OF_SIGNAL->Signal": 936
+      "Indication-OF_SIGNAL->Signal": 932
     }
   },
   "statements": 36,
-  "cypher_bytes": 1123542,
-  "gz_bytes": 143250,
+  "cypher_bytes": 1122558,
+  "gz_bytes": 143141,
   "buses": [
     "AC1",
     "AC1 A",
@@ -153,7 +153,6 @@
   ],
   "signals": [
     "168 PALLET V A",
-    "168 PALLET V A: ∼0 ↓",
     "168 PALLET V B",
     "AC VOLTS",
     "AC ΦA,ΦB,ΦC AC VOLTS",
@@ -566,8 +565,7 @@
     "OVHD INSTR (PNLS O1,O2,O3)",
     "PALLET PWR MNA",
     "PALLET PWR MNB",
-    "PALLET VOLTS MNA",
-    "PALLET VOLTS MNB",
+    "PALLET VOLTS MNA ∼0 ↓",
     "PALLET VOLTS MNB ∼0 ↓",
     "PBIS EXCEPT MA",
     "PHS FLOODLT",
@@ -875,7 +873,6 @@
     "–Y,–Z STAR TRKR DRS OP/CL TIME INCR FROM 8 TO 16 SEC",
     "–Y,–Z STAR TRKR OP/CL TIME INCR FROM 8 TO 16 SEC",
     "–Z STAR TRKR DR OP/CL TIME INCR FROM 8 TO 16 SEC",
-    "∼0 ↓",
     "∼2 MIN"
   ]
 }

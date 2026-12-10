@@ -17,3 +17,9 @@ docs/01-brainstorm.md
 docs/03-small-datasets.md
 docs/05-hackathon-plan.md
 docs/06-satellite-research.md
+
+# Local drafts, never published
+.drafts/
+
+# Devpost submission drafts, never published
+submission/

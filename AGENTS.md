@@ -120,7 +120,7 @@ RETURN [n IN nodes(p) | n.name] AS chain, [r IN relationships(p) | r.page_label]
 Or run it: `otfsat demo --fail "MNA DA1" --fail "MNB DA2"`. This lists what is lost and why, including the buses lost only in combination (CNTLAB1–3, CABPL1–3, ESS3AB).
 
 Write new queries freely; the schema above is the whole graph. Examples:
-- "which equipment is listed under both AC1 and AC2?"
+- "which equipment is listed under both AC2 and MNB DA2?"
 - "which buses have the most indications in common with MNA DA1?"
 
 ## Limits

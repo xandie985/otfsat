@@ -13,8 +13,8 @@ A 2 MB single-file [Relate](https://relatedb.ai) graph, parsed deterministically
 | It working, no install | Open the [live demo](https://xandie985.github.io/otfsat/): Relate 1.6.0 in WebAssembly, store loaded in your browser, read-only | 1 min |
 | A real flight | Preset **STS-93**, or `otfsat demo sts-93`: the 1999 AC1 phase A short, from the mission report's symptoms | 1 min |
 | The hard case, not tuned away | Preset **MNB DA2**: F1 picks a small table; the stated `SUPPLIES` link points to the one bus that explains everything | 1 min |
-| Multi-hop | **What-if** tab, MNA DA1 + MNB DA2: 7 buses lost only in combination, round by round, each with its page | 1 min |
-| A second fault, in a rolled-back transaction | **What-if** tab, MNA DA1 alone, then **Diagnose new alarms**: the failure is written into the graph, the new alarms point to AC2 B, the transaction is rolled back. Or `otfsat demo --fail "MNA DA1" --alarm "air temp av bay 3" --alarm "hyd qty 2" --alarm "mission and event timers blank"` | 1 min |
+| Multi-hop | **02 Cascade** tab, MNA DA1 + MNB DA2: 7 buses lost only in combination, round by round, each with its page | 1 min |
+| A second fault, in a rolled-back transaction | **02 Cascade** tab, MNA DA1 alone, then **Diagnose new alarms**: the failure is written into the graph, the new alarms point to AC2 B, the transaction is rolled back. Or `otfsat demo --fail "MNA DA1" --alarm "air temp av bay 3" --alarm "hyd qty 2" --alarm "mission and event timers blank"` | 1 min |
 | The store itself | [`data/graphs/fdir-master.rl`](data/graphs/fdir-master.rl): 2.2 MB, SHA-256 in its manifest. Query it with the Relate CLI or MCP ([below](#query-it-with-the-relate-cli)) | 3 min |
 | Install and test | `pip install -e ".[viz]"`, `otfsat demo`, `pytest` (CI runs the same on every push) | 3 min |
 
@@ -72,7 +72,7 @@ Diagnosis follows those relationships backwards, from the alarms to the bus. Che
   (:Indication)-[:OF_SIGNAL]->(:Signal {name})                       one measurement, however each table words it
   ```
 
-  - **Size:** 3,484 nodes and 6,179 relationships.
+  - **Size:** 3,477 nodes and 6,172 relationships.
   - **Indexes:** full-text indexes on `Signal.name`, `Indication.text` and `Equipment.name`, plus key constraints.
 
 **Relate capabilities used:**
@@ -84,7 +84,7 @@ Diagnosis follows those relationships backwards, from the alarms to the bus. Che
 | Multi-hop Cypher with `COUNT {}` subqueries, `UNWIND`, variable relationship types | Diagnose (Signal ← Indication ← Bus → Indication → Signal), differential, impact ([`copilot.py`](otfsat/copilot.py)) |
 | Variable-length paths (`[:SUPPLIES*1..4]`), pattern comprehensions, `all()` | Upstream chains; two-failure what-if iterated to a fixpoint (`otfsat demo --fail`) |
 | `SHORTEST` path selector | The stated supply chain behind each deeply lost bus (MNA DA1 → MNA FPC1 → AC1 → AC1 MMC1) |
-| Transactions: `autocommit = False` / `begin()`, `rollback()` | What-if written into a task copy with `SET`, the second fault diagnosed against that state, then rolled back; file hash checked unchanged ([`sandbox.py`](otfsat/sandbox.py), and in the browser) |
+| Transactions: `autocommit = False` / `begin()`, `rollback()` | What-if written into a task copy with `SET`, the second fault diagnosed against that state, then rolled back; file hash checked unchanged in Python ([`sandbox.py`](otfsat/sandbox.py)); node/property counts and zero leftover `lost` marks checked in browser WASM |
 | `classify()` (plan-only `EXPLAIN`: reads `r`, writes `w`, schema `s`) | Free Cypher is refused before it runs unless it only reads (`otfsat cypher`, the web console) |
 | MCP server (`relate serve --mcp stdio --read-only`) | [`.mcp.json`](.mcp.json): an agent gets `read_cypher` + `get_schema`; writes are rejected |
 | Relate CLI (envelope JSON, table, `--param`) | Query the store with no Python ([below](#query-it-with-the-relate-cli)) |
@@ -159,11 +159,11 @@ relate --database data/graphs/fdir-master.rl --read-only --param 'q=fc2 cool pum
 
 With the Relate CLI on your `PATH`, open this folder in Claude Code (or any MCP client) and approve the project's `shuttle-fdir` server from [`.mcp.json`](.mcp.json). The server is read-only.
 
-[`AGENTS.md`](AGENTS.md) gives the agent the schema, five query templates and the rule to cite `page_label`. Try:
+[`AGENTS.md`](AGENTS.md) gives the agent the schema, ten query templates and the rule to cite `page_label`. Try:
 
 > HYD QTY 2 reads 0%, the FC2 coolant pump ΔP talkback is barberpole and freon flow loop 2 is low. Which bus loss is it, what should I check to be sure, and what have we lost? Cite pages.
 
-> Which equipment appears under both the AC1 and AC2 bus-loss tables?
+> Which equipment appears under both the AC2 and MNB DA2 bus-loss tables?
 
 The agent writes its own Cypher against the same file, including questions the CLI has no command for.
 
@@ -206,9 +206,9 @@ Given only those two symptoms, the copilot ranks AC1 A first (2 of 2). It cites 
 
 This replay has limits, and the demo prints them. It was a transient, not a sustained loss. The voltage reading already names the bus, so the replay shows consistency, not blind diagnosis. The SSME controller losses fall outside this book.
 
-**A second fault, against the degraded state.** Once one bus is known to be down, its alarm flood swamps the ranking. With MNA DA1's 118 alarms on, three new alarms from AC2 B leave plain F1 answering MNA DA1 again.
+**A second fault, against the degraded state.** Once one bus is known to be down, its alarm flood swamps the ranking. With MNA DA1's 117 alarms on, three new alarms from AC2 B leave plain F1 answering MNA DA1 again.
 
-The copilot instead writes the known failure into the graph inside a transaction on a task copy (`SET b.lost = true`, propagated over `SUPPLIES` and `FEEDS`). It sets aside the alarms a lost bus already predicts, ranks only buses still up, and rolls back. Over 297 simulated second faults (4 first failures, 70% of their alarms on, 2–3 new alarms each), plain F1 finds the second bus 0 times and the degraded-state diagnosis 248 times (84%). Like the sweep, this simulation is drawn from the tables themselves ([`docs/findings.md`](docs/findings.md)).
+The copilot instead writes the known failure into the graph inside a transaction on a task copy (`SET b.lost = true`, propagated over `SUPPLIES` and `FEEDS`). It sets aside the alarms a lost bus already predicts, ranks only buses still up, and rolls back. Over 297 simulated second faults (4 first failures, 70% of their alarms on, 2–3 new alarms each), plain F1 finds the second bus 0 times and the degraded-state diagnosis 248 times (84%). Like the sweep, this simulation is drawn from the tables themselves. Rerun it with `python scripts/second_fault_sim.py` ([`docs/findings.md`](docs/findings.md)).
 
 **The hard case is in the demo on purpose.** In `otfsat demo mnb-da2`, F1 ranks the small MNB O15 table (2 of 5 alarms) above MNB DA2 (5 of 5, but 103 indications). The copilot then flags the fix: the book states that MNB O15 loses power whenever MNB DA2 is lost, so one MNB DA2 loss explains every alarm.
 
@@ -234,9 +234,13 @@ At these sizes the case for a graph database isn't query speed. It's a small, in
 
 There is also a second, earlier scenario on real CelesTrak data (satellite catalogue + conjunctions); it is described below.
 
+**Upstream feedback to Relate:**
+- **[relatedb/relate#1634](https://github.com/relatedb/relate/issues/1634):** `CREATE FULLTEXT INDEX ... IF NOT EXISTS` silently does nothing when a uniqueness constraint already uses the same name, failing later at `SEARCH` time with `WrongIndexType` (avoided here with an `_fts` suffix).
+- **[relatedb/relate#695](https://github.com/relatedb/relate/pull/695#issuecomment-7571867304):** 15-cycle open/`close()` RSS retention measurement on Relate 1.6.0 added as evidence for per-thread allocator heap cleanup.
+
 ## Tools and AI disclosure
 
-- **Relate** 1.6.0 (`relate-db` and the CLI).
+- **Relate** 1.6.0 (`relate-db`, the CLI, MCP, and `@relate/relate-wasm`).
 - **Third-party:**
   - pdfplumber and pypdf (parsing)
   - neo4j-viz (graph page)
