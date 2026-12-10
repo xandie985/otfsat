@@ -23,3 +23,7 @@ docs/06-satellite-research.md
 
 # Devpost submission drafts, never published
 submission/
+
+# Local secrets, never published
+.env
+.env.*
