@@ -16,7 +16,7 @@ A 2 MB single-file [Relate](https://relatedb.ai) graph, parsed deterministically
 | Multi-hop | **02 Cascade** tab, MNA DA1 + MNB DA2: 7 buses lost only in combination, round by round, each with its page | 1 min |
 | A second fault, in a rolled-back transaction | **02 Cascade** tab, MNA DA1 alone, then **Diagnose new alarms**: the failure is written into the graph, the new alarms point to AC2 B, the transaction is rolled back. Or `otfsat demo --fail "MNA DA1" --alarm "air temp av bay 3" --alarm "hyd qty 2" --alarm "mission and event timers blank"` | 1 min |
 | The store itself | [`data/graphs/fdir-master.rl`](data/graphs/fdir-master.rl): 2.2 MB, SHA-256 in its manifest. Query it with the Relate CLI or MCP ([below](#query-it-with-the-relate-cli)) | 3 min |
-| Install and test | `pip install -e ".[viz]"`, `otfsat demo`, `pytest` (CI runs the same on every push) | 3 min |
+| Install and test | `pip install -e ".[viz]" pytest`, `otfsat demo`, `pytest` (CI runs the same on every push) | 3 min |
 
 **What is real and what is simulated:**
 - **Real:** the store, every page citation, the STS-93 symptoms, and the procedure audit below.
@@ -98,7 +98,7 @@ You need Python 3.11+. No API keys and no network are needed after the install.
 
 ```bash
 git clone https://github.com/xandie985/otfsat.git && cd otfsat
-python3 -m venv .venv && .venv/bin/pip install -e ".[viz]"     # or: uv venv && uv pip install -e ".[viz]"
+python3 -m venv .venv && .venv/bin/pip install -e ".[viz]" pytest     # or: uv venv && uv pip install -e ".[viz]" pytest
 .venv/bin/otfsat demo                                          # four scenarios (one a real flight), ~0.5 s, offline
 ```
 
