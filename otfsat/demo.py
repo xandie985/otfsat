@@ -174,12 +174,74 @@ def render_whatif(r: dict[str, Any]) -> str:
                  f"{r['only_together_equipment']} equipment items")
         for bus, why in sorted(only.items()):
             L.append(f"   {bus:12} every supply lost: {', '.join(why['via'])}")
+    if r.get("chains"):
+        L.append("\nLongest stated chains (SHORTEST path from a failed bus, over SUPPLIES):")
+        seen: set[str] = set()
+        for ch in r["chains"]:
+            if ch["chain"][-1] in seen or len(seen) >= 4:
+                continue
+            seen.add(ch["chain"][-1])
+            L.append(f"   {' -> '.join(ch['chain'])}   pp. {', '.join(ch['pages'])}")
     if r["partial"]:
         L.append("\nStill powered, with fewer supplies:")
         for p in r["partial"][:8]:
             L.append(f"   {p['bus']:12} lost {', '.join(p['gone'])}; still fed by {', '.join(p['left'])}")
+    if r.get("tx"):
+        t = r["tx"]["proof"]
+        same = "same" if r["tx"]["same_lost"] else "DIFFERENT"
+        L.append(f"\nCross-checked with writes in a transaction on a task copy ({r['tx']['ms']} ms): {same} "
+                 f"{len(r['tx']['lost'])} buses lost; rolled back, file hash unchanged ({t['copy_sha_after'][:12]}), "
+                 f"{t['lost_marks_after_rollback']} marks left, master verified.")
     L.append("\nSUPPLIES links are only those the book states (title 'Includes ...', '<bus> Bus pwr' items).")
     return "\n".join(L)
+
+
+def render_second_fault(r: dict[str, Any]) -> str:
+    known = " + ".join(r["failed"])
+    L = [f"Known failure: {known}. Which bus explains the new alarms?", "=" * 60,
+         "1. Typed alarms -> signals (full-text index)"]
+    for x in r["resolved"]:
+        m = x["match"]
+        L.append(f"   {x['typed']!r:30} -> {m['signal'] if m else 'no match'}")
+    L.append(f"\n2. Without the failure in the graph (its {r['flood']} unconditional alarms + the new ones):")
+    for i, c in enumerate(r["plain"][:3], 1):
+        L.append(f"   {i}. {c['bus']:14} covers {c['hit']}/{r['plain_n']}   score {c['score']:.3f}")
+    L.append(f"   -> {r['plain'][0]['bus']}: the failure already known." if r["plain"] and r["plain"][0]["bus"] in
+             r["lost_names"] else "")
+    tx = r["tx"]
+    L.append(f"\n3. Inside a transaction: {known} marked lost and propagated ({len(tx['lost'])} buses down, "
+             f"{tx['rounds']} rounds)")
+    for e in tx["explained"]:
+        L.append(f"   explained   {e['signal']:32} by {', '.join(e['by'][:3])}")
+    for f in tx["fresh"]:
+        L.append(f"   new         {f}")
+    L.append("\n4. Diagnosis of the new alarms, buses still up only:")
+    for i, c in enumerate(tx["candidates"][:5], 1):
+        L.append(f"   {i}. {c['bus']:14} SSR-{c['ssr'] or '?':<5} covers {c['hit']}/{len(tx['fresh'])}, "
+                 f"lists {c['total']:3}   score {c['score']:.3f}")
+    p = tx["proof"]
+    L.append(f"\n5. Rolled back ({tx['ms']} ms): file hash {p['copy_sha_before'][:12]} -> {p['copy_sha_after'][:12]} "
+             f"({'unchanged' if p['unchanged'] else 'CHANGED'}), {p['lost_marks_after_rollback']} 'lost' marks left; "
+             f"master checksum verified.")
+    return "\n".join(x for x in L if x is not None)
+
+
+def second_fault(failed: list[str], alarms: list[str], master: Path = MASTER) -> dict[str, Any]:
+    """A failure already known + new alarms -> diagnosis against the degraded state (sandbox.whatif_rollback),
+    next to the plain diagnosis of everything that's on (the failure's own alarms plus the new ones)."""
+    from .sandbox import whatif_rollback
+
+    with Copilot(master) as c:
+        resolved = c.resolve(alarms)
+        obs = sorted({x["match"]["signal"] for x in resolved if x["match"]})
+        flood = [x["s"] for x in c.q("""MATCH (b:Bus)-[:INDICATES]->(:Indication)-[:OF_SIGNAL]->(s:Signal)
+                                        WHERE b.name IN $f RETURN DISTINCT s.name AS s""", f=failed)]
+        allon = sorted(set(obs) | set(flood))
+        plain = c.diagnose(allon)
+        lost = set(c.whatif(failed)["lost"])
+    tx = whatif_rollback(master, failed, obs)
+    return {"failed": failed, "resolved": resolved, "observed_signals": obs, "flood": len(flood),
+            "plain": plain, "plain_n": len(allon), "lost_names": sorted(lost), "tx": tx}
 
 
 def html(alarms_result: dict[str, Any], path: Path, master: Path = MASTER) -> Path:
@@ -211,12 +273,23 @@ def main(scenario: str | None, alarms: list[str] | None, as_json: bool, html_pat
          master: Path = MASTER, fail: list[str] | None = None) -> int:
     if not master.exists():
         raise SystemExit(f"store not found: {master}")
+    if fail and alarms:
+        try:
+            r = second_fault(fail, alarms, master)
+        except ValueError as e:
+            raise SystemExit(str(e))
+        print(json.dumps(r, indent=2, ensure_ascii=False) if as_json else render_second_fault(r))
+        return 0
     if fail:
+        from .sandbox import whatif_rollback
+
         with Copilot(master) as c:
             try:
                 r = c.combination(fail) if len(fail) > 1 else c.whatif(fail)
             except ValueError as e:
                 raise SystemExit(str(e))
+        tx = whatif_rollback(master, fail)
+        r["tx"] = {**tx, "same_lost": {x["bus"] for x in tx["lost"]} == set(r["lost"])}
         print(json.dumps(r, indent=2, ensure_ascii=False) if as_json else render_whatif(r))
         return 0
     if alarms:

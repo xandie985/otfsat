@@ -2,6 +2,26 @@
 
 Newest first. Each entry gives the date, what was found, the evidence, and whether it's **verified** or **unverified**.
 
+## 2026-12-10 · Transactions, classify() and SHORTEST in 1.6.0; second-fault diagnosis measured
+**Relate features, checked on a task copy and in the browser build.** **Verified.**
+- **Transactions.** Python `autocommit = False` + `rollback()` and WASM `begin()` / `rollback()` both work. A `SET` is visible inside the transaction and gone after it; the copy's SHA-256 is identical before and after.
+- **`classify()`.** It plans the statement (EXPLAIN) without running it and returns `r`, `w`, `rw` or `s`. A syntax error is reported with the caret, as `execute` reports it.
+- **`SHORTEST 1 (a)-[:SUPPLIES]->+(b)`.** It returns MNA DA1 → MNA FPC1 → AC1 → AC1 MMC1.
+
+**What-if with writes.** The fixpoint done as `SET b.lost` rounds inside a transaction finds the same lost buses as the read-only version: 31 for MNA DA1, 72 for MNA DA1 + MNB DA2. It takes about 20 ms, including the task copy. **Verified** (tests/test_demo.py).
+
+**Second fault, against the degraded state.** Setup:
+- 4 first failures: MNA DA1, MNB DA2, AC1, MNC FPC3.
+- 70% of each first failure's signals on, plus 2–3 signals from a second bus that the lost buses don't predict.
+- 297 cases.
+
+| Ranking | Second bus ranked first |
+|---|---|
+| Plain F1 on everything that is on | 0 / 297 (the first failure always wins) |
+| F1 in the degraded state (explained alarms set aside, lost buses excluded) | 248 / 297 (84%) |
+
+Like the sweep, this simulation is drawn from the tables themselves, so it shows the method works, not field accuracy. **Verified.**
+
 ## 2026-12-09 · STS-93 replay from the mission report
 **Source.** STS-93 Space Shuttle Mission Report, NSTS-37425, read from its text layer. Flight problem STS-93-V-01 (pp. 15, 20–21):
 - a 0.44 s short on AC bus 1 phase A, about 5 s after liftoff

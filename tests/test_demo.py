@@ -110,3 +110,42 @@ def test_web_export_matches_master():
     from pathlib import Path
     meta = json.loads(Path("web/data/meta.json").read_text())
     assert meta["master_sha256"] == hashlib.sha256(demo.MASTER.read_bytes()).hexdigest()
+
+
+def test_whatif_in_rolled_back_transaction_matches_and_leaves_no_trace():
+    """sandbox.whatif_rollback writes the failure into a task copy inside a transaction: same lost buses as the
+    read-only fixpoint, and after ROLLBACK the file hash is unchanged and no bus carries a mark."""
+    from otfsat.sandbox import whatif_rollback
+    fail = ["MNA DA1", "MNB DA2"]
+    with Copilot(demo.MASTER) as c:
+        ro = c.whatif(fail)
+    tx = whatif_rollback(demo.MASTER, fail)
+    assert {r["bus"] for r in tx["lost"]} == set(ro["lost"]) and len(ro["lost"]) == 72
+    p = tx["proof"]
+    assert p["unchanged"] and p["copy_sha_after"] == p["copy_sha_before"] and p["lost_marks_after_rollback"] == 0
+    verify_master(demo.MASTER)
+    with pytest.raises(ValueError):
+        whatif_rollback(demo.MASTER, ["NO SUCH BUS"])
+
+
+def test_second_fault_diagnosed_against_degraded_state():
+    """MNA DA1 already down (its alarms on): plain diagnosis says MNA DA1 again; in the degraded state the new
+    alarms point to AC2 B."""
+    r = demo.second_fault(["MNA DA1"], ["air temp av bay 3", "hyd qty 2", "mission and event timers blank"])
+    assert r["plain"][0]["bus"] == "MNA DA1"
+    assert r["tx"]["candidates"][0]["bus"] == "AC2 B" and r["tx"]["candidates"][0]["hit"] == 3
+    assert r["tx"]["proof"]["unchanged"]
+
+
+def test_shortest_chain_and_classify_gate():
+    with Copilot(demo.MASTER) as c:
+        chains = c.whatif(["MNA DA1"])["chains"]
+        assert ["MNA DA1", "MNA FPC1", "AC1", "AC1 MMC1"] in [ch["chain"] for ch in chains]
+        assert c.check("MATCH (b:Bus) RETURN count(b)")["allowed"]
+        assert c.check("MATCH (b:Bus) DETACH DELETE b") == {"query_type": "w", "allowed": False, "reason": "writes"}
+        assert not c.check("CREATE INDEX x IF NOT EXISTS FOR (n:Bus) ON (n.ssr)")["allowed"]
+        assert c.ask("MATCH (b:Bus) SET b.x = 1")["rows"] is None
+    verify_master(demo.MASTER)
+    out = subprocess.run([sys.executable, "-m", "otfsat.cli", "cypher", "MATCH (b:Bus) DETACH DELETE b"],
+                         capture_output=True, text=True)
+    assert out.returncode == 2 and "classifies this statement as 'w'" in out.stderr

@@ -391,6 +391,24 @@
       </div>
 
       <div class="only-together" id="onlyTogetherBox" hidden></div>
+      <div class="tx-proof" id="txProofBox" hidden></div>
+
+      <div class="panel sf-panel" style="--pc:var(--violet)">
+        <div class="p-head"><span class="p-title">Second fault, in a rolled-back transaction</span><span class="p-tag">BEGIN · ROLLBACK</span></div>
+        <div class="p-body">
+          <p class="p-note">The failures above are written into the graph inside a transaction. New alarms are then diagnosed against that degraded state: alarms a lost bus already predicts are set aside, and only buses still up can be candidates. Then the transaction is rolled back. Try it with <b>MNA DA1</b> alone.</p>
+          <div class="sf-row">
+            <input id="sfInput" type="text" autocomplete="off" spellcheck="false" value="air temp av bay 3; hyd qty 2; mission and event timers blank" aria-label="New alarms, separated by semicolons">
+            <button type="button" class="btn btn-ghost" id="sfRun">Diagnose new alarms</button>
+          </div>
+          <div id="sfOut"></div>
+        </div>
+      </div>
+
+      <div class="panel chains-panel" style="--pc:var(--cyan)" id="chainsPanel" hidden>
+        <div class="p-head"><span class="p-title">Longest stated supply chains</span><span class="p-tag">SHORTEST</span></div>
+        <div class="p-body"><div id="chainsOut"></div></div>
+      </div>
 
       <div class="grid-2">
         <div class="panel" style="--pc:var(--red)">

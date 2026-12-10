@@ -14,6 +14,7 @@ A 2 MB single-file [Relate](https://relatedb.ai) graph, parsed deterministically
 | A real flight | Preset **STS-93**, or `otfsat demo sts-93`: the 1999 AC1 phase A short, from the mission report's symptoms | 1 min |
 | The hard case, not tuned away | Preset **MNB DA2**: F1 picks a small table; the stated `SUPPLIES` link points to the one bus that explains everything | 1 min |
 | Multi-hop | **What-if** tab, MNA DA1 + MNB DA2: 7 buses lost only in combination, round by round, each with its page | 1 min |
+| A second fault, in a rolled-back transaction | **What-if** tab, MNA DA1 alone, then **Diagnose new alarms**: the failure is written into the graph, the new alarms point to AC2 B, the transaction is rolled back. Or `otfsat demo --fail "MNA DA1" --alarm "air temp av bay 3" --alarm "hyd qty 2" --alarm "mission and event timers blank"` | 1 min |
 | The store itself | [`data/graphs/fdir-master.rl`](data/graphs/fdir-master.rl): 2.2 MB, SHA-256 in its manifest. Query it with the Relate CLI or MCP ([below](#query-it-with-the-relate-cli)) | 3 min |
 | Install and test | `pip install -e ".[viz]"`, `otfsat demo`, `pytest` (CI runs the same on every push) | 3 min |
 
@@ -82,6 +83,9 @@ Diagnosis follows those relationships backwards, from the alarms to the bus. Che
 | Full-text index + `SEARCH` clause (BM25) | Typed alarm text → signals (`signal_fts`); built in [`relate_backend.py`](otfsat/backends/relate_backend.py) |
 | Multi-hop Cypher with `COUNT {}` subqueries, `UNWIND`, variable relationship types | Diagnose (Signal ← Indication ← Bus → Indication → Signal), differential, impact ([`copilot.py`](otfsat/copilot.py)) |
 | Variable-length paths (`[:SUPPLIES*1..4]`), pattern comprehensions, `all()` | Upstream chains; two-failure what-if iterated to a fixpoint (`otfsat demo --fail`) |
+| `SHORTEST` path selector | The stated supply chain behind each deeply lost bus (MNA DA1 → MNA FPC1 → AC1 → AC1 MMC1) |
+| Transactions: `autocommit = False` / `begin()`, `rollback()` | What-if written into a task copy with `SET`, the second fault diagnosed against that state, then rolled back; file hash checked unchanged ([`sandbox.py`](otfsat/sandbox.py), and in the browser) |
+| `classify()` (plan-only `EXPLAIN`: reads `r`, writes `w`, schema `s`) | Free Cypher is refused before it runs unless it only reads (`otfsat cypher`, the web console) |
 | MCP server (`relate serve --mcp stdio --read-only`) | [`.mcp.json`](.mcp.json): an agent gets `read_cypher` + `get_schema`; writes are rejected |
 | Relate CLI (envelope JSON, table, `--param`) | Query the store with no Python ([below](#query-it-with-the-relate-cli)) |
 | Browser WASM (`@relate/relate-wasm@1.6.0`, Web Worker) | [`web/`](web/): zero-backend interactive FDIR console on GitHub Pages |
@@ -135,6 +139,8 @@ Still powered, with fewer supplies:
 .venv/bin/otfsat demo --alarm "hyd qty 2" --alarm "freon flow loop 2"   # your own alarms, as you'd type them
 .venv/bin/otfsat demo ac2 --html diagnosis.html                         # open diagnosis.html in a browser
 .venv/bin/otfsat demo --fail "MNA DA1" --fail "MNB DA2"                 # what-if: two failures, and what only both do
+.venv/bin/otfsat demo --fail "MNA DA1" --alarm "hyd qty 2" --alarm "air temp av bay 3"   # second fault, rolled-back tx
+.venv/bin/otfsat cypher 'MATCH (b:Bus {name: $n})-[:POWERS]->(e) RETURN e.name' --param "n=AC1"   # gated free Cypher
 .venv/bin/otfsat demo one-alarm --json                                  # machine-readable
 .venv/bin/python -m pytest -q tests/test_demo.py                        # the judge path, as tests
 ```
@@ -199,6 +205,10 @@ otfsat demo sts-93
 Given only those two symptoms, the copilot ranks AC1 A first (2 of 2). It cites the book's AC1 A table, which predicts loop 2 effects (the report blames the loop 2 signal conditioner) and lists the FC1 pH sensor as equipment on p. 7–249 (the report saw it self-test).
 
 This replay has limits, and the demo prints them. It was a transient, not a sustained loss. The voltage reading already names the bus, so the replay shows consistency, not blind diagnosis. The SSME controller losses fall outside this book.
+
+**A second fault, against the degraded state.** Once one bus is known to be down, its alarm flood swamps the ranking. With MNA DA1's 118 alarms on, three new alarms from AC2 B leave plain F1 answering MNA DA1 again.
+
+The copilot instead writes the known failure into the graph inside a transaction on a task copy (`SET b.lost = true`, propagated over `SUPPLIES` and `FEEDS`). It sets aside the alarms a lost bus already predicts, ranks only buses still up, and rolls back. Over 297 simulated second faults (4 first failures, 70% of their alarms on, 2–3 new alarms each), plain F1 finds the second bus 0 times and the degraded-state diagnosis 248 times (84%). Like the sweep, this simulation is drawn from the tables themselves ([`docs/findings.md`](docs/findings.md)).
 
 **The hard case is in the demo on purpose.** In `otfsat demo mnb-da2`, F1 ranks the small MNB O15 table (2 of 5 alarms) above MNB DA2 (5 of 5, but 103 indications). The copilot then flags the fix: the book states that MNB O15 loses power whenever MNB DA2 is lost, so one MNB DA2 loss explains every alarm.
 

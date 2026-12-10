@@ -70,6 +70,12 @@ RETURN [n IN nodes(p) | n.name] AS chain,
 ORDER BY length(p), chain[0]`,
   },
   {
+    label: "Shortest Supply Path",
+    q: `MATCH p = SHORTEST 1 (a:Bus {name: 'MNA DA1'})-[:SUPPLIES]->+(b:Bus {name: 'AC1 MMC1'})
+RETURN [n IN nodes(p) | n.name] AS chain,
+       [r IN relationships(p) | r.page_label] AS pages`,
+  },
+  {
     label: "Shared Equipment (AC2 ∩ MNB DA2)",
     q: `MATCH (:Bus {name: 'AC2'})-[r1:POWERS]->(e:Equipment)<-[r2:POWERS]-(:Bus {name: 'MNB DA2'})
 RETURN e.name AS shared_equipment, r1.page_label AS ac2_page, r2.page_label AS da2_page
@@ -1231,6 +1237,67 @@ function markCascPreset() {
   });
 }
 
+function renderTxProof(c) {
+  const box = $("txProofBox");
+  if (!c.tx) { box.hidden = true; return; }
+  const p = c.tx.proof;
+  box.hidden = false;
+  box.innerHTML = `<strong>✓ Cross-checked in a rolled-back transaction (${c.tx.ms} ms):</strong>
+    the failures were written into the graph with <code>SET b.lost = true</code> and propagated round by round.
+    ${c.tx.sameLost ? "Same" : "DIFFERENT"} ${c.tx.lost.length} buses lost as the read-only fixpoint.
+    After <code>ROLLBACK</code>: ${fmt(p.after.nodes)} nodes and ${fmt(p.after.props)} properties, as before
+    (${p.unchanged ? "unchanged" : "CHANGED"}); ${p.marksLeft} <code>lost</code> marks left.`;
+}
+
+function renderChains(c) {
+  const panel = $("chainsPanel");
+  const seen = new Set();
+  const rows = (c.chains || []).filter((ch) => {
+    const end = ch.chain[ch.chain.length - 1];
+    if (seen.has(end) || seen.size >= 5) return false;
+    seen.add(end);
+    return true;
+  });
+  panel.hidden = !rows.length;
+  $("chainsOut").innerHTML = `<p class="p-note">Shortest stated path from a failed bus to each deeply lost one,
+    found with <code>MATCH p = SHORTEST 1 (a)-[:SUPPLIES]-&gt;+(b)</code>.</p>` + rows
+    .map((ch) => `<div class="chain">${ch.chain.map(esc).join(" → ")} <span class="pg">pp. ${ch.pages.map(esc).join(", ")}</span></div>`)
+    .join("");
+}
+
+async function runSecondFault() {
+  if (!state.ready) return;
+  const failed = [$("cascA").value, $("cascB").value].filter(Boolean);
+  const alarms = $("sfInput").value.split(/[;\n]/).map((s) => s.trim()).filter(Boolean);
+  if (!failed.length || !alarms.length) return;
+  try {
+    const r = await callWorker("secondfault", { failed, alarms });
+    bumpQueries();
+    const tx = r.tx;
+    const lostNames = new Set(tx.lost.map((x) => x.bus));
+    const plainTop = r.plain[0];
+    $("sfOut").innerHTML = `
+      <div class="sf-sig">${r.resolved.map((x) => `'${esc(x.typed)}' → <b>${esc(x.match ? x.match.signal : "no match")}</b>`).join("<br>")}</div>
+      <div class="sf-cols">
+        <div class="sf-box"><h6>Without the failure in the graph</h6>
+          <p class="p-note">Its ${r.flood} alarms plus the new ones (${r.plainN} signals):</p>
+          <ol>${r.plain.map((c) => `<li class="${lostNames.has(c.bus) ? "old" : ""}">${esc(c.bus)} · ${c.hit}/${r.plainN}</li>`).join("")}</ol>
+          ${plainTop && lostNames.has(plainTop.bus) ? `<p class="p-note old">→ ${esc(plainTop.bus)}: already known to be down.</p>` : ""}
+        </div>
+        <div class="sf-box"><h6>Inside the transaction (${tx.lost.length} buses down)</h6>
+          ${tx.explained.map((e) => `<div class="sf-sig">explained: ${esc(e.signal)} by ${esc(e.by.slice(0, 3).join(", "))}</div>`).join("")}
+          ${tx.fresh.map((f) => `<div class="sf-sig">new: <b>${esc(f)}</b></div>`).join("")}
+          <ol>${tx.candidates.map((c, i) => `<li class="${i === 0 ? "win" : ""}">${esc(c.bus)} · covers ${c.hit}/${tx.fresh.length}, lists ${c.total} · ${c.score.toFixed(3)}</li>`).join("") || "<li>no candidate still up predicts these</li>"}</ol>
+        </div>
+      </div>
+      <p class="p-note">Rolled back in ${tx.ms} ms: ${fmt(tx.proof.after.nodes)} nodes, ${fmt(tx.proof.after.props)} properties
+        (${tx.proof.unchanged ? "unchanged" : "CHANGED"}), ${tx.proof.marksLeft} marks left.</p>`;
+    AudioSys.confirm();
+  } catch (err) {
+    toast(`Second-fault diagnosis failed: ${err.message}`, "err");
+  }
+}
+
 async function runCascade() {
   if (!state.ready) return;
   const a = $("cascA").value;
@@ -1258,6 +1325,8 @@ function renderCascadeResult(c) {
   countUp($("csRounds"), maxRound);
   countUp($("csEquip"), c.equipment);
   countUp($("csSignals"), c.signals);
+  renderTxProof(c);
+  renderChains(c);
 
   // Only-together highlight banner
   const otBox = $("onlyTogetherBox");
@@ -1346,6 +1415,7 @@ function renderCascadeResult(c) {
 }
 
 $("cascRun").addEventListener("click", runCascade);
+$("sfRun").addEventListener("click", runSecondFault);
 $("cascReset").addEventListener("click", () => {
   $("cascA").value = "MNA DA1";
   $("cascB").value = "MNB DA2";
@@ -1445,7 +1515,7 @@ async function runCypher() {
     const r = await callWorker("cypher", { query: q });
     state.cypherLast = r;
     $("cyStatus").hidden = false;
-    $("cyStatus").innerHTML = `<span class="ok">● OK</span><span class="rc">${r.rows.length} rows</span><span class="ms">${r.ms.toFixed(1)} ms</span><span class="ro">{ readOnly: true }</span>`;
+    $("cyStatus").innerHTML = `<span class="ok">● OK</span><span class="rc">${r.rows.length} rows</span><span class="ms">${r.ms.toFixed(1)} ms</span><span class="ro">classify: '${esc(r.queryType)}' · { readOnly: true }</span>`;
     $("cyResultHead").innerHTML = `<tr>${r.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>`;
     $("cyResultBody").innerHTML =
       r.rows
@@ -1468,11 +1538,12 @@ async function runCypher() {
   } catch (err) {
     state.cypherLast = null;
     $("cyCsv").disabled = true;
-    const isRo = /read access|write|forbidden/i.test(err.message);
+    const isRo = /read access|write|forbidden|Refused before running/i.test(err.message);
     $("cyError").hidden = false;
-    $("cyError").innerHTML = `<div class="et">✕ ${isRo ? "Relate ReadOnly Guard" : "Relate Engine Error"}</div>
+    const gated = /Refused before running/.test(err.message);
+    $("cyError").innerHTML = `<div class="et">✕ ${gated ? "Refused by Relate classify() · nothing ran" : isRo ? "Relate ReadOnly Guard" : "Relate Engine Error"}</div>
       <div class="em">${esc(err.message)}</div>
-      <div class="eh">${isRo ? "Rejected directly by Relate 1.6.0 WASM ({ readOnly: true }). Try MATCH … RETURN instead." : "Check labels/properties in the schema cards below."}</div>`;
+      <div class="eh">${isRo ? "Relate's classify() planned it with EXPLAIN and found a write, so nothing ran. The session is also opened { readOnly: true }. Try MATCH … RETURN instead." : "Check labels/properties in the schema cards below."}</div>`;
     pushHistory(q);
     AudioSys.error();
     toast(isRo ? "Write blocked — Relate session is read-only" : "Query error", "err");

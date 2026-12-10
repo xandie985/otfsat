@@ -107,6 +107,16 @@ WITH sig, collect(b.name) AS tables WHERE size(tables) > 1
 RETURN tables, sig
 ```
 
+```cypher
+// 10. the stated chain from one bus to another (SHORTEST path selector)
+MATCH p = SHORTEST 1 (a:Bus {name: $from})-[:SUPPLIES]->+(b:Bus {name: $to})
+RETURN [n IN nodes(p) | n.name] AS chain, [r IN relationships(p) | r.page_label] AS pages
+```
+
+**Before running your own Cypher** outside MCP, `otfsat cypher "<statement>"` asks Relate's `classify()` (a plan-only `EXPLAIN`) for the query type and refuses anything but a read. Over MCP the server is `--read-only` and rejects writes itself.
+
+**What-if with a known failure:** `otfsat demo --fail "MNA DA1" --alarm "<new alarm>" ...` writes the failure into a task copy inside a transaction, diagnoses the new alarms against that state, and rolls back (`otfsat/sandbox.py`).
+
 Or run it: `otfsat demo --fail "MNA DA1" --fail "MNB DA2"`. This lists what is lost and why, including the buses lost only in combination (CNTLAB1–3, CABPL1–3, ESS3AB).
 
 Write new queries freely; the schema above is the whole graph. Examples:

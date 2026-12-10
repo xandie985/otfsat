@@ -215,6 +215,31 @@ def cmd_demo(a) -> int:
     return demo.main(a.scenario, a.alarm, a.json, a.html, Path(a.store) if a.store else demo.MASTER, a.fail)
 
 
+def cmd_cypher(a) -> int:
+    """Free Cypher on the store, gated: Relate classifies it (EXPLAIN, nothing runs) and only reads go ahead."""
+    import json as _json
+
+    from . import demo
+    from .copilot import Copilot
+
+    params = {}
+    for kv in a.param or []:
+        k, _, v = kv.partition("=")
+        params[k] = v
+    with Copilot(Path(a.store) if a.store else demo.MASTER) as c:
+        try:
+            r = c.ask(a.statement, **params)
+        except Exception as e:  # syntax or planning error, reported by classify before anything runs
+            print(f"refused: {e}", file=sys.stderr)
+            return 2
+    if not r["allowed"]:
+        print(f"refused before running: Relate classifies this statement as '{r['query_type']}' ({r['reason']}); "
+              "this store is read-only.", file=sys.stderr)
+        return 2
+    print(_json.dumps(r["rows"], indent=2, ensure_ascii=False))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="otfsat", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--backend", default="relate", help="relate, kuzu or kuzu:<threads>")
@@ -279,6 +304,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--html", metavar="PATH", help="also write the diagnosis graph as an HTML page (needs [viz])")
     p.add_argument("--store", help="fault-graph store (default data/graphs/fdir-master.rl)")
     p.set_defaults(fn=cmd_demo)
+
+    p = sub.add_parser("cypher", help="run read-only Cypher on the store; Relate's classify() refuses writes first")
+    p.add_argument("statement")
+    p.add_argument("--param", action="append", metavar="NAME=VALUE", help="statement parameter (repeatable)")
+    p.add_argument("--store", help="fault-graph store (default data/graphs/fdir-master.rl)")
+    p.set_defaults(fn=cmd_cypher)
 
     p = sub.add_parser("fdir", help="alarm -> root cause on the Shuttle bus-loss graph (docs/04-fdir-prototype.md)")
     p.add_argument("action", choices=["build", "eval"])

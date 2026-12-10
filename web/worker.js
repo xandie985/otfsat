@@ -99,6 +99,37 @@ const QUERIES = {
     LIMIT 400`,
 };
 
+// Mirrored from otfsat/sandbox.py: the what-if written into the graph inside a transaction, then rolled back.
+const TX = {
+  MARK: `MATCH (b:Bus) WHERE b.name IN $failed
+SET b.lost = true, b.lost_round = 0, b.lost_basis = 'failed' RETURN count(b) AS n`,
+  SUPPLIES: `MATCH (b:Bus)-[r:SUPPLIES]->(d:Bus) WHERE b.lost = true AND d.lost IS NULL
+WITH d, min(b.name) AS via, min(r.basis) AS basis, min(r.page_label) AS page
+SET d.lost = true, d.lost_round = $round, d.lost_via = via, d.lost_basis = basis, d.lost_page = page
+RETURN count(d) AS n`,
+  FEEDS: `MATCH (t:Bus) WHERE t.lost IS NULL AND EXISTS { (t)<-[:FEEDS]-(:Bus) }
+WITH t, [(t)<-[:FEEDS]-(x:Bus) | x] AS supplies
+WHERE all(x IN supplies WHERE x.lost = true)
+SET t.lost = true, t.lost_round = $round, t.lost_basis = 'all supplies lost'
+RETURN count(t) AS n`,
+  LOST: `MATCH (b:Bus) WHERE b.lost = true RETURN b.name AS bus, b.lost_round AS round ORDER BY round, bus`,
+  SPLIT: `UNWIND $obs AS o
+OPTIONAL MATCH (:Signal {name: o})<-[:OF_SIGNAL]-(:Indication)<-[:INDICATES]-(l:Bus) WHERE l.lost = true
+WITH o, collect(DISTINCT l.name) AS by RETURN o AS signal, by ORDER BY signal`,
+  DIAGNOSE: `UNWIND $fresh AS o
+MATCH (:Signal {name: o})<-[:OF_SIGNAL]-(:Indication)<-[:INDICATES]-(b:Bus) WHERE b.lost IS NULL
+WITH b, count(DISTINCT o) AS hit
+MATCH (b)-[:INDICATES]->(:Indication)-[:OF_SIGNAL]->(s:Signal)
+WITH b, hit, count(DISTINCT s) AS total
+RETURN b.name AS bus, b.ssr AS ssr, hit, total, 2.0 * hit / ($n + total) AS score
+ORDER BY score DESC, bus LIMIT 5`,
+  FINGERPRINT: `MATCH (n) RETURN count(n) AS nodes, sum(size(keys(n))) AS props`,
+  SHORTEST: `MATCH p = SHORTEST 1 (a:Bus)-[:SUPPLIES]->+(b:Bus {name: $bus})
+WHERE a.name IN $failed
+RETURN [n IN nodes(p) | n.name] AS chain, [r IN relationships(p) | r.page_label] AS pages
+ORDER BY size(chain) LIMIT 1`,
+};
+
 let db = null;
 let hasFulltext = false;
 let fallbackSignals = null;
@@ -124,6 +155,71 @@ function execRO(query, params = null) {
     throw err;
   }
   return { columns: env.columns || [], rows: env.rows || [], ms, stats: env.stats || null };
+}
+
+// Writes, for the rolled-back transaction only.
+function execTx(query, params = null) {
+  const env = JSON.parse(db.execute(query, params ? JSON.stringify(params) : null, null));
+  if (env.error) throw new Error(env.error);
+  return env.rows || [];
+}
+
+// Free Cypher gate: Relate plans the statement (EXPLAIN, nothing runs) and reports r / w / rw / s.
+function classify(query, params = null) {
+  const env = JSON.parse(db.classify(query, params ? JSON.stringify(params) : null));
+  if (env.error) {
+    const err = new Error(env.error);
+    err.classify = true;
+    throw err;
+  }
+  return env.queryType;
+}
+
+// Failed buses (+ observed signals) -> lost buses and the diagnosis of the alarms the failure doesn't explain,
+// computed with writes inside BEGIN ... ROLLBACK. Returns proof: graph fingerprint before/after, marks left.
+function whatIfInTransaction(failed, obs = []) {
+  const t0 = performance.now();
+  const before = queryRows(TX.FINGERPRINT)[0];
+  let lost = [], split = [], fresh = [], candidates = [], rounds = 0;
+  db.begin();
+  try {
+    execTx(TX.MARK, { failed });
+    for (let rnd = 1; rnd <= 10; rnd++) {
+      const n = execTx(TX.SUPPLIES, { round: rnd })[0].n + execTx(TX.FEEDS, { round: rnd })[0].n;
+      if (!n) break;
+      rounds = rnd;
+    }
+    lost = execTx(TX.LOST);
+    if (obs.length) {
+      split = execTx(TX.SPLIT, { obs });
+      fresh = split.filter((r) => !r.by.length).map((r) => r.signal);
+      if (fresh.length) candidates = execTx(TX.DIAGNOSE, { fresh, n: fresh.length });
+    }
+  } finally {
+    db.rollback();
+  }
+  const after = queryRows(TX.FINGERPRINT)[0];
+  const marksLeft = queryRows("MATCH (b:Bus) WHERE b.lost IS NOT NULL RETURN count(b) AS n")[0].n;
+  return {
+    failed, rounds, lost, explained: split.filter((r) => r.by.length), fresh, candidates,
+    proof: { before, after, unchanged: before.nodes === after.nodes && before.props === after.props, marksLeft },
+    ms: Math.round((performance.now() - t0) * 10) / 10,
+  };
+}
+
+function runSecondFault(failed, alarms) {
+  const t0 = performance.now();
+  const resolved = resolveAlarms(alarms);
+  const obs = [...new Set(resolved.filter((r) => r.match).map((r) => r.match.signal))].sort();
+  const flood = queryRows(
+    `MATCH (b:Bus)-[:INDICATES]->(:Indication)-[:OF_SIGNAL]->(s:Signal) WHERE b.name IN $f RETURN DISTINCT s.name AS s`,
+    { f: failed }
+  ).map((r) => r.s);
+  const allOn = [...new Set([...obs, ...flood])].sort();
+  const plain = queryRows(QUERIES.DIAGNOSE, { obs: allOn, n: allOn.length, k: 3 });
+  const tx = whatIfInTransaction(failed, obs);
+  return { failed, resolved, obs, flood: flood.length, plain, plainN: allOn.length, tx,
+           ms: Math.round((performance.now() - t0) * 10) / 10 };
 }
 
 function queryRows(query, params = null) {
@@ -508,6 +604,13 @@ function runWhatIf(failed) {
     both.only_together_equipment = extra;
   }
   both.equipment_rows = queryRows(QUERIES.WHATIF_EQUIP_LIST, { lost: Object.keys(both.lost).sort() });
+  both.chains = Object.entries(both.lost)
+    .filter(([, why]) => why.round >= 2 && why.basis !== "all supplies lost")
+    .flatMap(([bus]) => queryRows(TX.SHORTEST, { bus, failed: clean }))
+    .sort((a, b) => b.chain.length - a.chain.length || a.chain.join().localeCompare(b.chain.join()));
+  const tx = whatIfInTransaction(clean);
+  both.tx = { ...tx, sameLost: tx.lost.length === Object.keys(both.lost).length &&
+                     tx.lost.every((r) => r.bus in both.lost) };
   both.ms = Math.round((performance.now() - t0) * 10) / 10;
   return both;
 }
@@ -576,9 +679,19 @@ self.onmessage = async ({ data: msg }) => {
     if (msg.type === "whatif") {
       return reply({ ok: true, result: runWhatIf(msg.failed || []) });
     }
+    if (msg.type === "secondfault") {
+      return reply({ ok: true, result: runSecondFault(msg.failed || [], msg.alarms || []) });
+    }
     if (msg.type === "cypher") {
+      const queryType = classify(msg.query, msg.params || null);
+      if (queryType !== "r") {
+        const what = { w: "writes", rw: "reads and writes", s: "changes the schema" }[queryType] || queryType;
+        throw new Error(`Refused before running: Relate classifies this statement as '${queryType}' (${what}). ` +
+                        "This console only runs reads.");
+      }
       const r = execRO(msg.query, msg.params || null);
-      return reply({ ok: true, result: { columns: r.columns, rows: r.rows, ms: Math.round(r.ms * 100) / 100 } });
+      return reply({ ok: true, result: { columns: r.columns, rows: r.rows, queryType,
+                                         ms: Math.round(r.ms * 100) / 100 } });
     }
     throw new Error(`Unknown worker message: ${msg.type}`);
   } catch (err) {

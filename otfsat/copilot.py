@@ -9,6 +9,8 @@
     impact       one bus loss                                  -> equipment lost by panel, buses that lose one of
                                                                   their supplies and what still feeds them
     upstream     one bus                                       -> stated SUPPLIES chains that end at it
+    check        any Cypher statement                          -> refused unless Relate's classify() (EXPLAIN,
+                                                                  nothing executed) says it only reads
     whatif       one or more failed buses                      -> everything lost, to a fixpoint over SUPPLIES
                                                                   and fully de-supplied FEEDS targets; what is
                                                                   lost only when the failures combine
@@ -110,6 +112,14 @@ UNWIND $lost AS n
 OPTIONAL MATCH (:Bus {name: n})-[:INDICATES]->(:Indication)-[:OF_SIGNAL]->(s:Signal)
 RETURN size(eq) AS equipment, count(DISTINCT s) AS signals"""
 
+# The shortest stated chain from any failed bus to a lost one (Relate's GQL-style SHORTEST path selector).
+SHORTEST_CHAIN = """
+MATCH p = SHORTEST 1 (a:Bus)-[:SUPPLIES]->+(b:Bus {name: $bus})
+WHERE a.name IN $failed
+RETURN [n IN nodes(p) | n.name] AS chain, [r IN relationships(p) | r.page_label] AS pages
+ORDER BY size(chain)
+LIMIT 1"""
+
 _WORD = re.compile(r"[A-Za-z0-9Φφ]+")  # Φ: AC phases ("ΦA") are indexed as words
 
 
@@ -185,7 +195,11 @@ class Copilot:
                 lost.setdefault(r["bus"], {"via": r["via"], "basis": r["basis"], "page": r["page"], "round": rnd})
         names = sorted(lost)
         totals = self.q(WHATIF_TOTALS, lost=names)[0]
-        return {"failed": failed, "lost": lost, "partial": self.q(WHATIF_PARTIAL, lost=names), **totals}
+        chains = [c for b, why in lost.items() if why["round"] >= 2 and why["basis"] != "all supplies lost"
+                  for c in self.q(SHORTEST_CHAIN, bus=b, failed=failed)]
+        chains.sort(key=lambda c: (-len(c["chain"]), c["chain"]))
+        return {"failed": failed, "lost": lost, "partial": self.q(WHATIF_PARTIAL, lost=names), "chains": chains,
+                **totals}
 
     def combination(self, failed: list[str]) -> dict[str, Any]:
         """What the failures do together that none does alone: buses lost only in combination."""
@@ -195,6 +209,22 @@ class Copilot:
         extra = self.q("""MATCH (b:Bus)-[:POWERS]->(e:Equipment) WHERE b.name IN $only
                           RETURN count(DISTINCT e) AS equipment""", only=sorted(only))[0]["equipment"]
         return {**both, "only_together": only, "only_together_equipment": extra}
+
+    def check(self, statement: str, **params: Any) -> dict[str, Any]:
+        """Gate for free Cypher (an agent's or an operator's): Relate plans it with EXPLAIN and reports whether it
+        reads ('r'), writes ('w'/'rw') or changes the schema ('s'). Nothing executes. Only reads pass."""
+        summary = self.db.classify(statement, params) if params else self.db.classify(statement)
+        kind = summary.query_type
+        return {"query_type": kind, "allowed": kind == "r",
+                "reason": None if kind == "r" else {"w": "writes", "rw": "reads and writes", "s": "changes the schema"}
+                .get(kind, f"query type {kind!r}")}
+
+    def ask(self, statement: str, **params: Any) -> dict[str, Any]:
+        """check() first; run it only if it reads. The session is read-only anyway: this refuses before running."""
+        verdict = self.check(statement, **params)
+        if not verdict["allowed"]:
+            return {**verdict, "rows": None}
+        return {**verdict, "rows": self.q(statement, **params)}
 
     def subgraph(self, bus: str, obs: list[str]):
         """The diagnosis as graph objects (observed alarms, the bus, what it powers and feeds) for relate.viz."""
