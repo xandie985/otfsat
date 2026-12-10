@@ -194,7 +194,7 @@ The agent writes its own Cypher against the same file, including questions the C
 - With 40% or more of a table's indications observed, the right bus is ranked first in 95–100% of cases.
 - With 20% observed plus 10 unrelated alarms, it's 74%.
 - Relate, Kuzu and a pure-Python scorer give the same answers on every case.
-- **This sweep is circular by construction.** The alarm sets come from the same tables the scorer reads, so it tests the ranking's robustness, not real diagnosis. The STS-93 replay below is the one independent check.
+- **This sweep is circular by construction.** The alarm sets come from the same tables the scorer reads, so it tests the ranking's robustness, not real diagnosis. The STS-93 replay below is the one independent check. We looked for more: other public mission reports describe pad power faults, single-phase losses or single loads, not an in-flight bus loss with symptoms, so STS-93 stays the only real case ([`docs/findings.md`](docs/findings.md)).
 
 **A real flight, replayed.** About 5 s after the STS-93 liftoff (23 July 1999), a wire shorted on AC bus 1 phase A for 0.44 s. The mission report (NSTS-37425, flight problem STS-93-V-01) records two symptoms: the phase-A voltage dropped from 114 to 21.5 Vac, and an H2O loop light came on.
 

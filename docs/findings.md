@@ -2,6 +2,20 @@
 
 Newest first. Each entry gives the date, what was found, the evidence, and whether it's **verified** or **unverified**.
 
+## 2026-12-10 · Looking for a second real flight to replay: none found
+**The question.** Is there another public Shuttle mission report with an in-flight bus loss whose symptoms could be typed in blind, as with STS-93? Time-boxed; searched the ibiblio and NTRS mission reports.
+
+| Report | Event | Usable? |
+|---|---|---|
+| STS-116 (2006) | Main Bus A and AC1 lost on the pad when the ground power supply tripped at 40 V (report p. 38) | No: ground equipment; the report names the buses and lists no symptoms |
+| STS-105 (2001) | AC2 phase A missing at CB7 to mid motor controller assembly 2 (report p. 19) | No: one phase lost, nothing stopped. MPM, port door drive, starboard aft bulkhead latch and C/L latch 13–16 motors 2 all ran on two phases in normal time; the book's AC2 MMC2 table (7–265) predicts single-motor run time, which didn't happen |
+| STS-5, STS-75, STS-107 | AC phase transients or an inverter dropping off | No: phase-level, not a bus loss |
+| STS-115 (2006) | Phase A of AC1 lost to the FC1 coolant pump: a connector left unmated | No: one load, not a bus |
+
+**Side check from STS-105.** The four motors the report names are all listed under AC2 MMC2 on 7–265 ("Stbd Aft Bkhd" is the book's spelling there; "Blkhd" elsewhere). So the `POWERS` edges agree with the report, though this isn't a diagnosis test.
+
+**Conclusion.** STS-93 remains the only real case. The other evaluations stay labelled as drawn from the tables. **Verified** (the reports' text read directly).
+
 ## 2026-12-10 · Parser: a value printed slightly above its label split into its own indication
 **The bug.** On three tables a reading's value sits up to 3.7 pt above its label: a 10 pt "↓" and an 8 pt "∼0" next to "Pallet Volts MNA". The line grouper compared each word with the line's *first* word, so "∼0 ↓" became an indication of its own ("∼0 ↓" on MNA DA1, 7–98), or was glued to the line above ("168 PALLET V A: ∼0 ↓" on MNA PPC1, 7–127; a conditional "If ADTA 2 … pwrd: ∼0 ↓" on MNB DA2, 7–129).
 
