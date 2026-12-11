@@ -82,6 +82,7 @@ Both are fixed, and no bare "Possible" indication remains (INDICATES 1,453 → 1
 - **Conclusion:** coverage-weighted rankings win when every alarm is real and lose when unrelated alarms are present, because big tables (DA1–3, ~100 indications) soak up stray alarms.
 - **Decision:** F1 stays as the ranking. The copilot *shows* the upstream explanation without re-ranking: "MNB O15 loses power whenever MNB DA2 is lost (7–128), and MNB DA2 covers 5/5".
 - `mnb-da2` is kept as the hard case rather than swapped for an easier alarm set. **Verified.**
+- **Rerun 2026-12-10, after the line-grouping fix:** F1 top-1 is 0.929 over all cases (was 0.927), 0.864 at 20% clean (unchanged) and 0.736 with 10 unrelated alarms (was 0.729). The other rows weren't rerun; the conclusion doesn't depend on a 0.002 shift.
 
 ## 2026-12-09 · Bus order from what the book states: SUPPLIES, upstream chains, two-failure what-if
 **Overlaps are not order.** Inferring order from overlapping equipment lists fails in two ways:

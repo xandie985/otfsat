@@ -10,6 +10,7 @@ data/graphs/*
 !data/graphs/fdir-master.rl.manifest.json
 .claude/
 results/
+!experiments/llm-arms/results/
 
 # Internal planning notes: kept locally, not published
 docs/00-baseline.md

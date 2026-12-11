@@ -212,7 +212,7 @@ The copilot instead writes the known failure into the graph inside a transaction
 
 **The hard case is in the demo on purpose.** In `otfsat demo mnb-da2`, F1 ranks the small MNB O15 table (2 of 5 alarms) above MNB DA2 (5 of 5, but 103 indications). The copilot then flags the fix: the book states that MNB O15 loses power whenever MNB DA2 is lost, so one MNB DA2 loss explains every alarm.
 
-It flags rather than re-ranks, for a measured reason. Promoting such upstream buses, or switching to coverage-first or F-beta scores, raises top-1 accuracy when every alarm is real but lowers it when unrelated alarms are mixed in. Over the sweep, plain F1 scores 0.927 against 0.868 for upstream promotion ([`docs/findings.md`](docs/findings.md)).
+It flags rather than re-ranks, for a measured reason. Promoting such upstream buses, or switching to coverage-first or F-beta scores, raises top-1 accuracy when every alarm is real but lowers it when unrelated alarms are mixed in. Over the sweep, plain F1 scores 0.93 against 0.87 for upstream promotion ([`docs/findings.md`](docs/findings.md)).
 
 **Limits:**
 - **Some tables can't be told apart.** Three tables list the identical single indication, so no alarm separates them.
