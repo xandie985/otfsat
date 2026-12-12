@@ -9,7 +9,7 @@ from statistics import median
 
 R = Path(__file__).with_name("results")
 MODELS = ["deepseek", "glm", "lfm3", "qwen27b"]
-ARMS = ["A", "E", "EL", "M"]
+ARMS = ["A", "E", "EL", "M", "H"]
 
 
 def load(model: str, arm: str) -> list[dict]:
