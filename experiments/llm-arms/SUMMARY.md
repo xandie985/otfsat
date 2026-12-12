@@ -160,3 +160,44 @@ questions; the rest need filters or multi-step conditions it doesn't offer. Writ
 | Every model's answer to every question | `results/`, `dev-results/`, `results-nba/`, `results-flight_accident/` |
 | Results table | `python summarize.py` |
 | The menu generator | `relatelens/menu.py` in the RelateLens repository |
+| CypherBench graphs (NBA, aviation) as Relate stores | `cypherbench/graphs/` |
+
+## How to rerun
+
+From the repository root:
+
+```bash
+pip install -e ".[experiments]" pytest
+```
+
+This installs RelateLens from its own repository ([xandie985/relatelens](https://github.com/xandie985/relatelens)),
+pinned to the commit used here. RelateLens is the author's earlier Text2Cypher tool for Relate, started on
+20 November 2026, before this project. The menu generator (`relatelens/menu.py`) was added to it during this
+experiment.
+
+Print the results table from the logged runs (no model needed):
+
+```bash
+python experiments/llm-arms/summarize.py
+```
+
+Run a workflow yourself. Local models need an OpenAI-compatible server (llama.cpp, as used here); the model names
+and addresses are in `MODELS` at the top of `run.py`. Cloud models need `PERPLEXITY_API_KEY` in the environment.
+Runs resume where they stopped; delete a results file to start it again.
+
+```bash
+python experiments/llm-arms/run.py --model qwen27b --arm H
+```
+
+```bash
+python experiments/llm-arms/run.py --model qwen27b --arm H --graph experiments/llm-arms/cypherbench/graphs/nba.rl --qset experiments/llm-arms/cypherbench/nba.jsonl
+```
+
+Useful options: `--endpoint` and `--endpoint-model` (a different server for the same model), `--workers` (parallel
+calls, cloud models only), `--no-think` (switch the local model's reasoning off; used for arm M).
+
+## Data and licences
+
+The CypherBench questions, gold queries and graphs come from
+[megagonlabs/cypherbench](https://github.com/megagonlabs/cypherbench) (Apache-2.0), derived from Wikidata (CC0).
+The Shuttle questions are this project's own, over NASA's JSC-48027 bus-loss tables.

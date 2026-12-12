@@ -17,6 +17,7 @@ A 2 MB single-file [Relate](https://relatedb.ai) graph, parsed deterministically
 | A second fault, in a rolled-back transaction | **02 Cascade** tab, MNA DA1 alone, then **Diagnose new alarms**: the failure is written into the graph, the new alarms point to AC2 B, the transaction is rolled back. Or `otfsat demo --fail "MNA DA1" --alarm "air temp av bay 3" --alarm "hyd qty 2" --alarm "mission and event timers blank"` | 1 min |
 | The store itself | [`data/graphs/fdir-master.rl`](data/graphs/fdir-master.rl): 2.2 MB, SHA-256 in its manifest. Query it with the Relate CLI or MCP ([below](#query-it-with-the-relate-cli)) | 3 min |
 | Install and test | `pip install -e ".[viz]" pytest`, `otfsat demo`, `pytest` (CI runs the same on every push) | 3 min |
+| Can AI models use it? | [`experiments/llm-arms/SUMMARY.md`](experiments/llm-arms/SUMMARY.md): 4 models, cloud and laptop, with and without the graph; every answer logged ([below](#can-ai-models-use-the-graph)) | 5 min |
 
 **What is real and what is simulated:**
 - **Real:** the store, every page citation, the STS-93 symptoms, and the procedure audit below.
@@ -220,6 +221,33 @@ It flags rather than re-ranks, for a measured reason. Promoting such upstream bu
 - **Bus order covers only what the book states.** `SUPPLIES` has 179 links from table titles and "Bus pwr" items, and nothing is inferred from overlapping lists. Inference fails here: AC1 supplies everything MNA FPC1 does, but isn't upstream of it.
   - Reading "all MNB sub–buses" as every `MNB <location>` table is this project's interpretation. The what-if output names this basis wherever it decides an answer.
 
+## Can AI models use the graph?
+
+A separate experiment ([`experiments/llm-arms/`](experiments/llm-arms/), plain-language write-up in
+[`SUMMARY.md`](experiments/llm-arms/SUMMARY.md)) asked four models 15 questions about the bus-loss tables, each
+answer checked against the graph. Two models ran in the cloud (DeepSeek V4.1 Flash and GLM 5.3 Flash) and two on a
+laptop (Qwen3.8-27B and LFM3-1.7B).
+
+| Model | No graph | Writes its own Cypher | Menu, check, then its own Cypher |
+|---|---|---|---|
+| DeepSeek (cloud) | 0/15 | 13/15 | 14/15 |
+| GLM (cloud) | 0/15 | 13/15 | 15/15 |
+| Qwen 27B (laptop) | 0/15 | 14/15 | 14/15 |
+| LFM3 1.7B (laptop) | 0/15 | 1/15 | 7/15 |
+
+- **Without the graph, no model can answer.** The facts are too specific to recall.
+- **With it, a 27B model on a laptop does as well as the cloud models**, with no data leaving the machine.
+- **The "menu" workflow** comes from [RelateLens](https://github.com/xandie985/relatelens), my earlier Text2Cypher
+  tool for Relate, extended with a menu generator during this experiment. The menu is built from the graph's schema,
+  with nothing written for this book. The model picks an option, code writes the query, and the model writes its
+  own Cypher only when the menu doesn't fit. That takes a 1.7B model from 1 to 7 correct and holds back none of
+  the larger ones.
+- **The same workflows ran on 120 questions from the public CypherBench benchmark** (NBA and aviation graphs). The
+  combined workflow scored 56 and 58 of 60 with DeepSeek, and 52 and 52 with Qwen 27B.
+- **Limits:** 15 questions make a demonstration, not a benchmark. The combined workflow was designed after the
+  menu's weak points were seen, and tuned only on 20 separate practice questions. The experiment uses LLMs. The
+  copilot itself doesn't.
+
 ## Engine notes
 
 The same graph was built in Relate and Kuzu 0.11.3 and measured under Docker and cgroups ([`docs/02`](docs/02-metrics-audit.md), [`docs/findings.md`](docs/findings.md)).
@@ -247,8 +275,9 @@ There is also a second, earlier scenario on real CelesTrak data (satellite catal
   - Kuzu (comparison only)
   - httpx, psutil, pytest
 - **AI:** developed with Claude Code (Anthropic) as a pair programmer: code, tests, docs and the data checks. Every parser rule was checked against the PDF pages, and every number here comes from a run recorded in `docs/`.
-- The project uses no LLM at run time. The MCP section uses *your* agent, if you want to try it.
-- **Earlier work:** dataset research reused from my earlier RelateLens notes. All code here was written from 5 Dec 2026.
+- The copilot uses no LLM at run time. The MCP section uses *your* agent, if you want to try it.
+- **The LLM experiment** (`experiments/llm-arms/`) calls DeepSeek V4.1 Flash and GLM 5.3 Flash through Perplexity's API, and Qwen3.8-27B and LFM3-1.7B locally through llama.cpp. It uses CypherBench's questions and graphs (Apache-2.0, derived from Wikidata).
+- **Earlier work:** [RelateLens](https://github.com/xandie985/relatelens), my Text2Cypher tool for Relate, started 20 Nov 2026. It is a separate repository, installed only by the experiment (`pip install -e ".[experiments]"`), pinned to a commit. Its menu generator (`relatelens/menu.py`) was written during this project. Dataset research was also reused from my RelateLens notes. All code in this repository was written from 5 Dec 2026.
 - **License:** Apache-2.0 ([`LICENSE`](LICENSE)).
 
 ## Earlier research

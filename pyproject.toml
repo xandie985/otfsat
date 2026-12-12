@@ -15,6 +15,9 @@ dependencies = [
 kuzu = ["kuzu>=0.11", "pyarrow>=14"]
 docs = ["pdfplumber>=0.11", "pypdf>=5"]
 viz = ["neo4j-viz>=1.0"]
+# experiments/llm-arms: RelateLens (the author's earlier Text2Cypher tool, separate repo), pinned to the commit used
+experiments = ["relatelens @ git+https://github.com/xandie985/relatelens@caf8376ba70b0f37996f89f8b83ea73d6f4a16c9",
+               "rapidfuzz>=3.0", "httpx>=0.27"]
 dev = ["pytest>=8", "kuzu>=0.11", "pyarrow>=14", "pdfplumber>=0.11", "pypdf>=5"]
 
 [project.scripts]
@@ -23,6 +26,9 @@ otfsat = "otfsat.cli:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

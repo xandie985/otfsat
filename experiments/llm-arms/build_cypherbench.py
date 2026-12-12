@@ -1,16 +1,22 @@
-"""Sample CypherBench questions (questions and gold Cypher written by the benchmark's authors) for a RelateLens
-example graph. Kept: gold queries whose result has one column (the harness scores the first column). Seed fixed.
+"""Sample CypherBench questions (questions and gold Cypher written by the benchmark's authors) for one of its graphs.
+Kept: gold queries whose result has one column (the harness scores the first column). Seed fixed.
 
-    python build_cypherbench.py nba 60
+The samples used in the experiment are committed (cypherbench/nba.jsonl, cypherbench/flight_accident.jsonl), so
+this only needs rerunning to rebuild them. The question pool is RelateLens's CypherBench log
+(eval/results/qwen27b_all844.jsonl in https://github.com/xandie985/relatelens); point RELATELENS_DIR at a checkout.
+
+    RELATELENS_DIR=~/src/relatelens python build_cypherbench.py nba 60
 """
 import json
+import os
 import pathlib
 import random
 import sys
 
 import relate
 
-RL = pathlib.Path.home() / "Documents/hackathon/relate-hackathon/relatelens"
+RL = pathlib.Path(os.environ.get("RELATELENS_DIR", "relatelens")).expanduser()
+GRAPHS = pathlib.Path(__file__).parent / "cypherbench" / "graphs"  # CypherBench graphs as Relate stores (Apache-2.0)
 graph, n = sys.argv[1], int(sys.argv[2])
 seen, pool = set(), []
 for line in open(RL / "eval/results/qwen27b_all844.jsonl"):
@@ -19,7 +25,7 @@ for line in open(RL / "eval/results/qwen27b_all844.jsonl"):
         seen.add(r["qid"])
         pool.append(r)
 pool.sort(key=lambda r: r["qid"])
-db = relate.connect(str(RL / f"examples/{graph}.rl"), read_only=True)
+db = relate.connect(str(GRAPHS / f"{graph}.rl"), read_only=True)
 out = []
 for r in random.Random(20261211).sample(pool, len(pool)):
     try:
