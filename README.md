@@ -3,6 +3,8 @@
 **Alarm flood → root-cause bus → what to check next → what's lost, with the NASA page for every claim.**
 
 > **Live Browser Demo (zero install):** **[xandie985.github.io/otfsat](https://xandie985.github.io/otfsat/)** — loads the Shuttle FDIR graph into `@relate/relate-wasm@1.6.0` directly in your browser (alarm diagnosis, interactive subgraph, two-failure what-if cascade, and read-only Cypher console).
+>
+> **2-min Demo Video:** **[youtu.be/McRU1YieRc8](https://youtu.be/McRU1YieRc8)**
 
 A 2 MB single-file [Relate](https://relatedb.ai) graph, parsed deterministically from NASA's flown Space Shuttle Malfunction Procedures. An operator, or an AI agent over Relate's MCP server, queries it read-only.
 
@@ -263,7 +265,7 @@ At these sizes the case for a graph database isn't query speed. It's a small, in
 There is also a second, earlier scenario on real CelesTrak data (satellite catalogue + conjunctions); it is described below.
 
 **Upstream feedback to Relate:**
-- **[relatedb/relate#1634](https://github.com/relatedb/relate/issues/1634):** `CREATE FULLTEXT INDEX ... IF NOT EXISTS` silently does nothing when a uniqueness constraint already uses the same name, failing later at `SEARCH` time with `WrongIndexType` (avoided here with an `_fts` suffix).
+- **[relatedb/relate#1634](https://github.com/relatedb/relate/issues/1634), reported and fixed:** `CREATE FULLTEXT INDEX ... IF NOT EXISTS` silently did nothing when a uniqueness constraint already used the same name, failing later at `SEARCH` time with a bare `WrongIndexType` (avoided here with an `_fts` suffix). Filed 9 Dec 2026; the Relate team reproduced it and merged two fixes on `main` the next day ([#1689](https://github.com/relatedb/relate/pull/1689): the skip now reports a notification; [#1700](https://github.com/relatedb/relate/pull/1700): `SEARCH` names the index's actual type). Not yet in a release; v1.6.0 predates the fixes.
 - **[relatedb/relate#695](https://github.com/relatedb/relate/pull/695#issuecomment-7571867304):** 15-cycle open/`close()` RSS retention measurement on Relate 1.6.0 added as evidence for per-thread allocator heap cleanup.
 
 ## Tools and AI disclosure
